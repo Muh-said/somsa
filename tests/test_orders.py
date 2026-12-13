@@ -1,4 +1,5 @@
 import unittest
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, TypedDict, cast
@@ -14,19 +15,26 @@ from bot.order_store import (
     deactivate_product,
     get_customer_by_telegram,
     get_customer_order,
+    get_daily_statistics,
     get_saved_address,
+    get_latest_customer_order,
     get_invoice_order,
     get_products,
     is_admin,
     is_courier,
+    is_loyalty_reward_order,
     link_customer_phone,
     list_customer_orders,
     list_available_delivery_orders,
+    list_broadcast_recipients,
     list_courier_delivery_orders,
     list_saved_addresses,
     mark_telegram_payment_paid,
+    mark_broadcast_blocked,
     record_onboarding_attempt,
     save_order,
+    set_product_availability,
+    set_customer_language,
     set_payment_status,
     set_customer_name,
     transition_order_status,
@@ -190,6 +198,77 @@ class OrderStoreTests(unittest.TestCase):
         self.assertTrue(deactivate_product(self.database_path, product_id))
         self.assertNotIn(product_id, get_products(self.database_path))
         self.assertIn(product_id, get_products(self.database_path, active_only=False))
+
+    def test_out_of_stock_products_are_hidden_until_restored(self):
+        product_id = create_product(self.database_path, "Special", 25000, "Fresh", "file-id", 99)
+
+        self.assertTrue(set_product_availability(self.database_path, product_id, False))
+        self.assertNotIn(product_id, get_products(self.database_path))
+        self.assertIn(product_id, get_products(self.database_path, available_only=False))
+        self.assertTrue(set_product_availability(self.database_path, product_id, True))
+        self.assertIn(product_id, get_products(self.database_path))
+
+    def test_customer_language_and_broadcast_block_are_persisted(self):
+        profile = link_customer_phone(self.database_path, 1201, "+998901201201")
+        self.assertTrue(set_customer_language(self.database_path, 1201, "ru"))
+        self.assertEqual(get_customer_by_telegram(self.database_path, 1201)["language"], "ru")
+        self.assertFalse(set_customer_language(self.database_path, 1201, "fr"))
+        self.assertEqual(list_broadcast_recipients(self.database_path), [1201])
+
+        mark_broadcast_blocked(self.database_path, 1201)
+
+        self.assertEqual(list_broadcast_recipients(self.database_path), [])
+
+    def test_latest_order_and_daily_statistics_use_saved_order_snapshots(self):
+        profile = link_customer_phone(self.database_path, 1202, "+998901202202")
+        order_id = save_order(
+            self.make_order(), 1202, "ali", self.database_path,
+            user_id=int(profile["id"]),
+        )
+        with sqlite3.connect(self.database_path) as connection:
+            day = connection.execute(
+                "SELECT substr(created_at, 1, 10) FROM orders WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()[0]
+        connection.close()
+        transition_order_status(self.database_path, order_id, "confirmed")
+        transition_order_status(self.database_path, order_id, "preparing")
+        transition_order_status(self.database_path, order_id, "ready")
+        transition_order_status(self.database_path, order_id, "delivered")
+
+        latest = get_latest_customer_order(self.database_path, int(profile["id"]))
+        stats = get_daily_statistics(self.database_path, day)
+
+        self.assertEqual(latest["order_id"], order_id)
+        self.assertEqual(stats["revenue"], self.make_order().total)
+        self.assertEqual(stats["orders"], 1)
+        self.assertEqual(stats["customers"], 1)
+        self.assertEqual(stats["top_product"], self.make_order().lines[0].name)
+
+    def test_tenth_order_is_free_and_cancellation_releases_the_reward(self):
+        profile = link_customer_phone(self.database_path, 1210, "+998901210210")
+        user_id = int(profile["id"])
+        for index in range(9):
+            order_id = save_order(
+                self.make_order(), 1210, "ali", self.database_path,
+                user_id=user_id, idempotency_key=f"loyalty-{index}",
+            )
+            for status in ("confirmed", "preparing", "ready", "delivered"):
+                transition_order_status(self.database_path, order_id, status)
+
+        reward_order_id = save_order(
+            self.make_order(), 1210, "ali", self.database_path, user_id=user_id
+        )
+        reward = get_customer_order(self.database_path, user_id, reward_order_id)
+        self.assertEqual(reward["total"], 0)
+        self.assertEqual(reward["loyalty_reward"], 1)
+        self.assertTrue(is_loyalty_reward_order(self.database_path, reward_order_id))
+
+        transition_order_status(self.database_path, reward_order_id, "cancelled")
+        next_reward_id = save_order(
+            self.make_order(), 1210, "ali", self.database_path, user_id=user_id
+        )
+        self.assertEqual(get_customer_order(self.database_path, user_id, next_reward_id)["total"], 0)
 
     def test_onboarding_attempts_are_rate_limited(self):
         attempts = [record_onboarding_attempt(self.database_path, 303) for _ in range(6)]

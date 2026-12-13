@@ -8,7 +8,31 @@ const PRODUCTS = [
 ];
 
 
-const money = (amount) => `${new Intl.NumberFormat("uz-UZ").format(amount)} so‘m`;
+const localeConfig = window.APP_LOCALES;
+const localeOptions = new Map(localeConfig.locales.map((locale) => [locale.id, locale]));
+const supportedLocales = new Set(localeOptions.keys());
+const localeStorageKey = "somsa-locale";
+const customerStorageKey = "somsa-customer-profile";
+
+function initialLocale() {
+  try {
+    const saved = localStorage.getItem(localeStorageKey);
+    if (supportedLocales.has(saved)) return saved;
+  } catch { /* storage may be unavailable */ }
+  return "uz-Cyrl";
+}
+
+let currentLocale = initialLocale();
+const currentLocaleInfo = () => localeOptions.get(currentLocale) || localeOptions.get("uz");
+const currentStrings = () => localeConfig.strings[currentLocale] || localeConfig.strings.uz;
+const t = (key, values = {}) => {
+  const text = currentStrings()[key] ?? localeConfig.strings.uz[key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
+};
+const productText = (product, field) => localeConfig.products[product.id]?.[field]?.[currentLocale]
+  ?? localeConfig.products[product.id]?.[field]?.uz
+  ?? product[field];
+const money = (amount) => `${new Intl.NumberFormat(currentLocaleInfo().number).format(amount)} ${currentLocaleInfo().currency}`;
 const $ = (selector, root = document) => root.querySelector(selector);
 const tg = window.Telegram?.WebApp;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -18,9 +42,13 @@ const overlay = $("#overlay");
 const sheet = $("#sheet");
 const form = $("#checkout-form");
 const cart = loadCart();
+const themeToggle = $("#theme-toggle");
+const languageTrigger = $("#language-trigger");
+const languageMenu = $("#language-menu");
 let toastTimer;
 let clickEnabled = false;
 let telegramPaymentEnabled = false;
+let lastOrderResult = null;
 let checkoutIdempotencyKey = null;
 let checkoutFingerprint = "";
 try {
@@ -79,6 +107,76 @@ function initIcons(root = document) {
   root.querySelectorAll("svg.ico[data-icon]").forEach((svg) => setIcon(svg, svg.dataset.icon, false));
 }
 
+function applyLocale() {
+  document.documentElement.lang = currentLocaleInfo().lang;
+  const titles = {
+    "uz-Cyrl": "Ur Somsa | Тандирдан янги", uz: "Ur Somsa | Tandirdan yangi",
+    ru: "Ur Somsa | Свежая самса", en: "Ur Somsa | Fresh from the tandoor", zh: "Ur Somsa | 坦都尔新鲜出炉",
+  };
+  document.title = titles[currentLocale] || titles.uz;
+  document.querySelectorAll("[data-i18n]").forEach((element) => {
+    element.textContent = t(element.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((element) => {
+    element.innerHTML = t(element.dataset.i18nHtml);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
+    element.placeholder = t(element.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((element) => {
+    element.setAttribute("aria-label", t(element.dataset.i18nAria));
+  });
+  const localeInfo = currentLocaleInfo();
+  $("#language-code").textContent = localeInfo.code;
+  $("#language-name").textContent = localeInfo.name;
+  languageMenu.querySelectorAll("[data-locale]").forEach((button) => {
+    const selected = button.dataset.locale === currentLocale;
+    button.setAttribute("aria-checked", String(selected));
+    button.classList.toggle("selected", selected);
+  });
+  const category = $(".category.active")?.dataset.category || "all";
+  renderProducts();
+  applyCategory(category);
+  renderCart();
+  $("#submit-label").textContent = form.payment_method.value === "click"
+    ? t("clickSubmit")
+    : form.payment_method.value === "telegram" ? t("telegramPayment") : t("placeOrder");
+  if (lastOrderResult && !$("#view-done").hidden) showDone(lastOrderResult);
+  applyTheme();
+  requestAnimationFrame(moveThumb);
+}
+
+function setLanguageMenu(open) {
+  languageMenu.hidden = !open;
+  languageTrigger.setAttribute("aria-expanded", String(open));
+  if (open) languageMenu.querySelector(`[data-locale="${currentLocale}"]`)?.focus();
+}
+
+languageTrigger.addEventListener("click", () => setLanguageMenu(languageMenu.hidden));
+languageMenu.addEventListener("click", (event) => {
+  const option = event.target.closest("[data-locale]");
+  if (!option) return;
+  currentLocale = option.dataset.locale;
+  try { localStorage.setItem(localeStorageKey, currentLocale); } catch { /* storage may be unavailable */ }
+  setLanguageMenu(false);
+  applyLocale();
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".language-picker")) setLanguageMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !languageMenu.hidden) {
+    setLanguageMenu(false);
+    languageTrigger.focus();
+  }
+});
+
+themeToggle.addEventListener("click", () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("somsa-theme", nextTheme); } catch { /* storage may be unavailable */ }
+  applyTheme();
+});
+
 const iconSvg = (name) => `<svg class="ico" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true"><path/><path/></svg>`;
 
 /* ---------- Cart state ---------- */
@@ -94,6 +192,27 @@ function loadCart() {
 function saveCart() {
   try { localStorage.setItem("ur-somsa-cart", JSON.stringify(cart)); } catch { /* storage may be unavailable */ }
 }
+
+function restoreCustomerProfile() {
+  try {
+    const profile = JSON.parse(localStorage.getItem(customerStorageKey) || "{}");
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) return;
+    form.elements.namedItem("name").value = typeof profile.name === "string" ? profile.name.slice(0, 80) : "";
+    form.elements.namedItem("phone").value = typeof profile.phone === "string" ? profile.phone.slice(0, 20) : "";
+    form.elements.namedItem("address").value = typeof profile.address === "string" ? profile.address.slice(0, 250) : "";
+  } catch { /* saved profile may be unavailable or invalid */ }
+}
+
+function saveCustomerProfile() {
+  const profile = {
+    name: form.elements.namedItem("name").value.trim(),
+    phone: form.elements.namedItem("phone").value.trim(),
+    address: form.elements.namedItem("address").value.trim(),
+  };
+  try { localStorage.setItem(customerStorageKey, JSON.stringify(profile)); } catch { /* storage may be unavailable */ }
+}
+
+restoreCustomerProfile();
 
 const totalCount = () => Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
 const totalPrice = () => PRODUCTS.reduce((sum, product) => sum + product.price * (cart[product.id] || 0), 0);
@@ -113,13 +232,13 @@ function setQuantity(id, quantity) {
 function renderProducts() {
   grid.innerHTML = PRODUCTS.map((product, index) => `
     <article class="product-card" data-product="${product.id}" data-category="${product.category}" style="animation-delay:${index * 45}ms">
-      <div class="product-photo"><img src="${product.image}" alt="${product.name}" loading="lazy" decoding="async" onerror="this.hidden=true"><span class="product-category">${product.label}</span></div>
-      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${product.name}</h3><span class="product-price">${money(product.price)}</span></div>
-      <p class="product-description">${product.description}</p>
+      <div class="product-photo"><img src="${product.image}" alt="${productText(product, "name")}" loading="lazy" decoding="async" onerror="this.hidden=true"><span class="product-category">${productText(product, "label")}</span></div>
+      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${productText(product, "name")}</h3><span class="product-price">${money(product.price)}</span></div>
+      <p class="product-description">${productText(product, "description")}</p>
       <div class="qty glass" data-qty-for="${product.id}">
-        <button class="qty-step" type="button" data-dec="${product.id}" aria-label="${product.name}: kamaytirish">${iconSvg("minus")}</button>
-        <button class="qty-main" type="button" data-add="${product.id}">${iconSvg("plus")}<span class="qty-label">Savatga qo‘shish</span></button>
-        <button class="qty-step" type="button" data-inc="${product.id}" aria-label="${product.name}: ko‘paytirish">${iconSvg("plus")}</button>
+        <button class="qty-step" type="button" data-dec="${product.id}" aria-label="${t("decrease")}">${iconSvg("minus")}</button>
+        <button class="qty-main" type="button" data-add="${product.id}">${iconSvg("plus")}<span class="qty-label"></span></button>
+        <button class="qty-step" type="button" data-inc="${product.id}" aria-label="${t("increase")}">${iconSvg("plus")}</button>
       </div></div>
     </article>`).join("");
   initIcons(grid);
@@ -131,7 +250,9 @@ function renderControl(id, animate = true) {
   if (!control) return;
   const quantity = cart[id] || 0;
   control.classList.toggle("in-cart", quantity > 0);
-  $(".qty-label", control).textContent = quantity ? `${quantity} ta` : "Savatga qo‘shish";
+  $(".qty-label", control).textContent = quantity ? t("inCart", { count: quantity }) : t("addToCart");
+  $(`[data-dec="${id}"]`, control).setAttribute("aria-label", `${productText(PRODUCTS.find((product) => product.id === id), "name")}: ${t("decrease")}`);
+  $(`[data-inc="${id}"]`, control).setAttribute("aria-label", `${productText(PRODUCTS.find((product) => product.id === id), "name")}: ${t("increase")}`);
   setIcon($(".qty-main svg", control), quantity ? "check" : "plus", animate);
   // steppers are only focusable while visible
   control.querySelectorAll(".qty-step").forEach((button) => { button.tabIndex = quantity ? 0 : -1; });
@@ -162,12 +283,15 @@ function renderSheetLines() {
       line = document.createElement("div");
       line.className = "checkout-line";
       line.dataset.line = id;
-      line.innerHTML = `<div class="line-name">${product.name}<small>${money(product.price)}</small></div>
+      line.innerHTML = `<div class="line-name"><span class="line-product-name"></span><small>${money(product.price)}</small></div>
         <div class="stepper glass"><button type="button" data-dec="${id}" aria-label="Kamaytirish">${iconSvg("minus")}</button><output></output><button type="button" data-inc="${id}" aria-label="Ko‘paytirish">${iconSvg("plus")}</button></div>
         <strong class="line-total"></strong>`;
       box.appendChild(line);
       initIcons(line);
     }
+    $(".line-product-name", line).textContent = productText(product, "name");
+    $("[data-dec]", line).setAttribute("aria-label", t("decrease"));
+    $("[data-inc]", line).setAttribute("aria-label", t("increase"));
     $("output", line).textContent = cart[id];
     $(".line-total", line).textContent = money(product.price * cart[id]);
   });
@@ -219,7 +343,7 @@ function applyCategory(category) {
     if (!show) card.hidden = true;
     if (show) visible += 1;
   });
-  $("#menu-count").textContent = `${visible} ta somsa`;
+  $("#menu-count").textContent = t("samsaCount", { count: visible });
 }
 
 tabs.addEventListener("click", (event) => {
@@ -280,27 +404,30 @@ form.addEventListener("change", (event) => {
     $("#customer-address").required = delivery;
   }
   if (input.name === "payment_method") {
-    $("#submit-label").textContent = input.value === "click" ? "Buyurtma berish va Click" : input.value === "telegram" ? "Telegram orqali to‘lash" : "Buyurtma berish";
+    $("#submit-label").textContent = input.value === "click" ? t("clickSubmit") : input.value === "telegram" ? t("telegramSubmit") : t("placeOrder");
   }
   haptic("light");
 });
 
 $("#request-location").addEventListener("click", () => {
   const status = $("#location-status");
-  if (!navigator.geolocation) { status.textContent = "Bu qurilmada joylashuv aniqlanmaydi."; return; }
-  status.textContent = "Joylashuv aniqlanmoqda...";
+  if (!navigator.geolocation) { status.textContent = t("locationUnsupported"); return; }
+  status.textContent = t("locationFinding");
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
       $("#location-lat").value = String(coords.latitude);
       $("#location-lng").value = String(coords.longitude);
-      status.textContent = "Yetkazish nuqtasi saqlandi.";
+      status.textContent = t("locationSaved");
     },
-    () => { status.textContent = "Joylashuv olinmadi. Ruxsatni tekshirib qayta urinib ko‘ring."; },
+    () => { status.textContent = t("locationFailed"); },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
   );
 });
 
-form.addEventListener("input", (event) => event.target.classList.remove("invalid"));
+form.addEventListener("input", (event) => {
+  event.target.classList.remove("invalid");
+  saveCustomerProfile();
+});
 
 async function loadConfig() {
   try {
@@ -312,7 +439,7 @@ async function loadConfig() {
   const choice = $("#click-choice");
   choice.classList.toggle("unavailable", !clickEnabled);
   $("input", choice).disabled = !clickEnabled;
-  if (!clickEnabled) $("#click-hint").textContent = "Tez orada";
+  if (!clickEnabled) $("#click-hint").textContent = t("comingSoon");
   const telegramChoice = $("#telegram-choice");
   telegramChoice.hidden = !telegramPaymentEnabled;
   $("input", telegramChoice).disabled = !telegramPaymentEnabled;
@@ -325,7 +452,7 @@ function validate() {
     field.classList.toggle("invalid", bad);
     if (bad && !first) first = field;
   });
-  if (first) { first.focus({ preventScroll: false }); showToast(first.type === "tel" ? "Telefon raqamni to‘g‘ri kiriting." : "Majburiy maydonlarni to‘ldiring."); }
+  if (first) { first.focus({ preventScroll: false }); showToast(first.type === "tel" ? t("badPhone") : t("noName")); }
   return !first;
 }
 
@@ -347,13 +474,13 @@ form.addEventListener("submit", async (event) => {
   };
   payload.idempotency_key = idempotencyKeyFor(payload);
   if (payload.fulfillment === "delivery" && (payload.lat === null || payload.lng === null)) {
-    showToast("Yetkazish uchun avval joylashuvingizni yuboring.");
+    showToast(t("locationRequired"));
     return;
   }
-  if (!tg?.initData) { showToast("Buyurtma berish uchun ilovani Telegram ichida oching."); return; }
+  if (!tg?.initData) { showToast(t("telegramOnly")); return; }
   const submit = $(".submit-order", form);
   submit.disabled = true;
-  $("#submit-label").textContent = "Yuborilmoqda...";
+  $("#submit-label").textContent = t("sending");
   try {
     const response = await fetch("/api/orders", {
       method: "POST",
@@ -361,7 +488,7 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.ok) throw new Error(result.error || "Buyurtmani yuborib bo‘lmadi.");
+    if (!response.ok || !result.ok) throw new Error(result.error || t("sendFailed"));
     Object.keys(cart).forEach((id) => { delete cart[id]; renderControl(id); });
     checkoutIdempotencyKey = null;
     checkoutFingerprint = "";
@@ -375,22 +502,23 @@ form.addEventListener("submit", async (event) => {
     tg.HapticFeedback?.notificationOccurred?.("success");
   } catch (error) {
     tg.HapticFeedback?.notificationOccurred?.("error");
-    showToast(error.message || "Buyurtmani yuborib bo‘lmadi.");
+    showToast(error.message || t("sendFailed"));
   } finally {
     submit.disabled = false;
-    $("#submit-label").textContent = form.payment_method.value === "click" ? "Buyurtma berish va Click" : "Buyurtma berish";
+    $("#submit-label").textContent = form.payment_method.value === "click" ? t("clickSubmit") : form.payment_method.value === "telegram" ? t("telegramSubmit") : t("placeOrder");
   }
 });
 
 function showDone(result) {
+  lastOrderResult = result;
   const click = result.payment?.method === "click";
   const telegramPayment = result.payment?.method === "telegram";
-  $("#done-title").textContent = click ? "Endi to‘lovni bajaring" : "Buyurtma qabul qilindi!";
+  $("#done-title").textContent = click ? t("clickTitle") : t("orderAccepted");
   $("#done-text").textContent = click
-    ? `Buyurtma #${result.order_id} saqlandi. Quyidagi Click kartasiga to‘lang.`
+    ? t("clickStart", { id: result.order_id })
     : telegramPayment
-      ? `Raqami: #${result.order_id}. ${result.payment.invoice_sent ? "Telegram to‘lov oynasi yuborildi." : "Invoice yuborilmadi, admin bilan bog‘laning."}`
-      : `Raqami: #${result.order_id}. Jami: ${money(result.total)}. Tez orada siz bilan bog‘lanamiz.`;
+      ? `${t("acceptedNumber", { id: result.order_id, total: money(result.total) })} ${t(result.payment.invoice_sent ? "telegramInvoiceSent" : "telegramInvoiceMissing")}`
+      : t("acceptedNumber", { id: result.order_id, total: money(result.total) });
   const card = $("#pay-card");
   card.hidden = !click;
   if (click) {
@@ -409,30 +537,32 @@ function showDone(result) {
 
 $("#pay-number").addEventListener("click", async () => {
   const number = $("#pay-number").textContent.replace(/\s/g, "");
-  try { await navigator.clipboard.writeText(number); showToast("Karta raqami nusxalandi."); }
-  catch { showToast("Raqamni qo‘lda nusxalang."); }
+  try { await navigator.clipboard.writeText(number); showToast(t("cardCopied")); }
+  catch { showToast(t("copyCardManual")); }
 });
 
 /* ---------- Telegram theme: follow day / night mode live ---------- */
 const systemScheme = window.matchMedia("(prefers-color-scheme: dark)");
 
 function applyTheme() {
-  const scheme = tg?.colorScheme || (systemScheme.matches ? "dark" : "light");
+  let savedTheme = "";
+  try { savedTheme = localStorage.getItem("somsa-theme") || ""; } catch { /* storage may be unavailable */ }
+  const scheme = savedTheme || tg?.colorScheme || (systemScheme.matches ? "dark" : "light");
   document.documentElement.dataset.theme = scheme;
   const bg = scheme === "dark" ? "#161a17" : "#f6f3eb";
+  themeToggle.setAttribute("aria-pressed", String(scheme === "dark"));
+  themeToggle.setAttribute("aria-label", t(scheme === "dark" ? "switchToLight" : "switchToDark"));
   $('meta[name="theme-color"]').content = bg;
   try { tg?.setHeaderColor?.(bg); tg?.setBackgroundColor?.(bg); tg?.setBottomBarColor?.(bg); } catch { /* older clients */ }
 }
 
-applyTheme();
+initIcons($("#close-checkout"));
+applyLocale();
 tg?.onEvent?.("themeChanged", applyTheme);
 systemScheme.addEventListener?.("change", applyTheme);
 tg?.ready();
 tg?.expand();
 try { tg?.disableVerticalSwipes?.(); } catch { /* Bot API < 7.7 */ }
 
-renderProducts();
-initIcons();
-renderCart();
-requestAnimationFrame(() => { moveThumb(); document.fonts?.ready?.then(moveThumb); });
+requestAnimationFrame(() => document.fonts?.ready?.then(moveThumb));
 loadConfig();

@@ -30,10 +30,15 @@ class Order:
     payment_method: str = "on_receipt"
     lat: float | None = None
     lng: float | None = None
+    loyalty_reward: bool = False
 
 
 class InvalidOrder(ValueError):
     pass
+
+
+def format_price(amount: int) -> str:
+    return f"{amount:,}".replace(",", " ")
 
 
 def build_order(

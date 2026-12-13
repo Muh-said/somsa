@@ -3,15 +3,23 @@ import hmac
 import os
 import time
 import unittest
-from typing import Any
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, cast
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 from bot.catalog import PRODUCTS
+from bot.business_features import repeat_last_order, send_broadcast
+from bot.business_hours import closed_message
 from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
 from bot.main import InvalidInitData, normalize_phone, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
 from bot.orders import build_order
+from bot.order_store import get_products, link_customer_phone, save_order
 from bot.telegram_shop import (
     cart_keyboard,
     cart_message_text,
@@ -25,6 +33,75 @@ class ExternalIntegrationConfigTests(unittest.TestCase):
     def test_telegram_payment_is_hidden_without_provider_credentials(self):
         with patch.dict(os.environ, {"PAYMENT_PROVIDER_TOKEN": ""}):
             self.assertIsNone(payment_config())
+
+
+class BusinessHoursTests(unittest.TestCase):
+    def test_schedule_allows_orders_inside_opening_hours(self):
+        now = datetime(2026, 12, 14, 12, 0, tzinfo=ZoneInfo("UTC"))
+
+        self.assertIsNone(closed_message(schedule="09:00-17:00", timezone_name="UTC", now=now))
+
+    def test_schedule_rejects_orders_at_closing_time(self):
+        now = datetime(2026, 12, 14, 17, 0, tzinfo=ZoneInfo("UTC"))
+
+        closed = closed_message(schedule="09:00-17:00", timezone_name="UTC", now=now)
+        self.assertIsNotNone(closed)
+        self.assertIn("09:00-17:00", closed or "")
+
+    def test_overnight_schedule_and_disabled_schedule(self):
+        late_night = datetime(2026, 12, 14, 23, 0, tzinfo=ZoneInfo("UTC"))
+        midday = datetime(2026, 12, 14, 12, 0, tzinfo=ZoneInfo("UTC"))
+
+        self.assertIsNone(closed_message(schedule="22:00-06:00", timezone_name="UTC", now=late_night))
+        self.assertIsNone(closed_message(schedule="", timezone_name="UTC", now=midday))
+
+
+class RepeatOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_latest_order_is_restored_to_the_cart(self):
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "orders.sqlite3"
+            telegram_id = 1301
+            profile = link_customer_phone(database_path, telegram_id, "+998901301301")
+            product_id = next(iter(PRODUCTS))
+            order = build_order({
+                "items": [{"id": product_id, "quantity": 2}],
+                "name": "Ali", "phone": "+998901301301", "fulfillment": "pickup",
+                "address": "", "note": "",
+            }, products=get_products(database_path))
+            save_order(order, telegram_id, "ali", database_path, user_id=cast(int, profile["id"]))
+            message = SimpleNamespace(
+                from_user=SimpleNamespace(id=telegram_id), answer=AsyncMock()
+            )
+
+            await repeat_last_order(message, database_path)
+
+            message.answer.assert_awaited_once()
+            self.assertIn("so'm", message.answer.await_args.args[0])
+            self.assertIsNotNone(message.answer.await_args.kwargs["reply_markup"])
+
+
+class BroadcastHandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_broadcast_copies_message_to_customers(self):
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "orders.sqlite3"
+            customer_id = 1401
+            link_customer_phone(database_path, customer_id, "+998901401401")
+            state = AsyncMock()
+            state.get_data.return_value = {"chat_id": 9001, "message_id": 77}
+            callback = SimpleNamespace(
+                from_user=SimpleNamespace(id=9001), answer=AsyncMock(), message=None
+            )
+            bot = SimpleNamespace(copy_message=AsyncMock())
+
+            with patch.dict(os.environ, {"ADMIN_IDS": "9001"}), patch(
+                "bot.business_features.asyncio.sleep", new=AsyncMock()
+            ):
+                await send_broadcast(callback, state, bot, database_path)
+
+            bot.copy_message.assert_awaited_once_with(
+                chat_id=customer_id, from_chat_id=9001, message_id=77
+            )
+            state.clear.assert_awaited_once()
 
 
 class ReverseGeocodingTests(unittest.IsolatedAsyncioTestCase):
@@ -82,7 +159,7 @@ class TelegramShopKeyboardTests(unittest.TestCase):
         self.assertTrue(keyboard.is_persistent)
         self.assertEqual(
             [button.text for button in buttons],
-            ["🛒 Botda buyurtma", "📦 Buyurtmalarim"],
+            ["🛒 Botda buyurtma", "📦 Buyurtmalarim", "🔁 Oxirgi buyurtma", "🌐 Til / Язык"],
         )
         self.assertNotIn("Mini App", [button.text for button in buttons])
 
@@ -101,6 +178,12 @@ class TelegramShopKeyboardTests(unittest.TestCase):
             ["🛒 Botda buyurtma"],
         )
 
+    def test_russian_menu_uses_russian_customer_actions(self):
+        keyboard = main_menu_keyboard("", language="ru")
+        buttons = [button.text for row in keyboard.keyboard for button in row]
+
+        self.assertEqual(buttons[:3], ["🛒 Заказать в боте", "📦 Мои заказы", "🔁 Повторить заказ"])
+
     def test_product_menu_contains_every_catalog_product(self):
         keyboard = product_menu_keyboard({})
         callback_data = [button.callback_data for row in keyboard.inline_keyboard for button in row]
@@ -112,7 +195,7 @@ class TelegramShopKeyboardTests(unittest.TestCase):
         self.assertIn("shop:cart", callback_data)
 
     def test_product_menu_is_paginated_for_large_catalogs(self):
-        products = {f"product-{index}": {"name": f"Product {index}", "price": 1000} for index in range(12)}
+        products: dict[str, dict[str, Any]] = {f"product-{index}": {"name": f"Product {index}", "price": 1000} for index in range(12)}
 
         first_page = product_menu_keyboard({}, products)
         second_page = product_menu_keyboard({}, products, page=1)
@@ -127,7 +210,16 @@ class TelegramShopKeyboardTests(unittest.TestCase):
         summary = cart_message_text({"go-shtli": 2})
 
         self.assertIn(PRODUCTS["go-shtli"]["name"], summary)
-        self.assertIn("36,000 so'm", summary)
+        self.assertIn("36 000 so'm", summary)
+
+    def test_russian_cart_uses_russian_labels(self):
+        summary = cart_message_text({"go-shtli": 1}, language="ru")
+        keyboard = cart_keyboard({"go-shtli": 1}, language="ru")
+        labels = [button.text for row in keyboard.inline_keyboard for button in row]
+
+        self.assertIn("Ваша корзина", summary)
+        self.assertIn("Итого", summary)
+        self.assertIn("✅ Оформить заказ", labels)
 
     def test_cart_keyboard_exposes_quantity_and_checkout_actions(self):
         keyboard = cart_keyboard({"go-shtli": 1})
@@ -178,8 +270,10 @@ class TelegramInitDataTests(unittest.TestCase):
         main_module.BOT_TOKEN = "123456:test-token"
         try:
             init_data = self.signed_init_data("123456:test-token")
+            hash_index = init_data.index("hash=") + len("hash=")
+            tampered_init_data = init_data[:hash_index] + ("0" if init_data[hash_index] != "0" else "1") + init_data[hash_index + 1:]
             with self.assertRaises(InvalidInitData):
-                validate_telegram_init_data(init_data[:-1] + "0")
+                validate_telegram_init_data(tampered_init_data)
         finally:
             main_module.BOT_TOKEN = original
 

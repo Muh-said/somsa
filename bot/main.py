@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
@@ -27,19 +28,23 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
 from bot.keyboards import main_menu_keyboard
+from bot.business_hours import closed_message
+from bot.business_features import router as business_features_router
 from bot.customer_features import router as customer_features_router
 from bot.google_sheets import retry_pending_order_reports, sync_order_reports
 from bot.notifications import notify_admin
-from bot.orders import InvalidOrder, build_order
+from bot.orders import InvalidOrder, build_order, format_price
 from bot.order_store import (
     add_saved_address,
     get_customer_by_telegram,
     get_products,
     is_admin,
     is_courier,
+    is_loyalty_reward_order,
     link_customer_phone,
     record_onboarding_attempt,
     save_order,
+    set_customer_language,
     set_customer_name,
 )
 from bot.payments import click_card, router as payments_router
@@ -157,10 +162,13 @@ async def show_menu(message: Message, state: FSMContext, database_path: Path) ->
         )
         return
     profile = get_customer_by_telegram(database_path, customer.id)
+    language = str(profile.get("language", "uz")) if profile else (
+        "ru" if customer.language_code == "ru" else "uz"
+    )
     if profile is None:
         await state.set_state(RegistrationState.contact)
         await message.answer(
-            "Ro'yxatdan o'tish uchun telefon raqamingizni ulashing.",
+            "Поделитесь номером телефона для регистрации." if language == "ru" else "Ro'yxatdan o'tish uchun telefon raqamingizni ulashing.",
             reply_markup=ReplyKeyboardMarkup(
                 keyboard=[[KeyboardButton(text="📱 Raqamni ulashish", request_contact=True)]],
                 resize_keyboard=True,
@@ -170,12 +178,12 @@ async def show_menu(message: Message, state: FSMContext, database_path: Path) ->
         return
     if not profile["name"]:
         await state.set_state(RegistrationState.name)
-        await message.answer("Ismingizni yuboring (1-100 belgi).")
+        await message.answer("Введите имя (1–100 символов)." if language == "ru" else "Ismingizni yuboring (1-100 belgi).")
         return
     await state.clear()
     await message.answer(
-        f"Xush kelibsiz, {profile['name']}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
-        reply_markup=main_menu_keyboard(WEBAPP_URL, is_admin=admin, is_courier=courier),
+        f"Добро пожаловать, {profile['name']}! Выберите действие в меню." if language == "ru" else f"Xush kelibsiz, {profile['name']}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
+        reply_markup=main_menu_keyboard(WEBAPP_URL, is_admin=admin, is_courier=courier, language=language),
     )
 
 
@@ -203,19 +211,24 @@ async def receive_registration_contact(
         await message.answer(str(exc))
         return
     profile = link_customer_phone(database_path, customer.id, phone)
+    if not profile.get("name") and customer.language_code == "ru":
+        set_customer_language(database_path, customer.id, "ru")
+        profile["language"] = "ru"
+    language = str(profile.get("language", "uz"))
     if profile["name"]:
         await state.clear()
         await message.answer(
-            f"Xush kelibsiz, {profile['name']}!",
+            f"Добро пожаловать, {profile['name']}!" if language == "ru" else f"Xush kelibsiz, {profile['name']}!",
             reply_markup=main_menu_keyboard(
                 WEBAPP_URL,
                 is_admin=is_admin(database_path, customer.id),
                 is_courier=is_courier(database_path, customer.id),
+                language=language,
             ),
         )
     else:
         await state.set_state(RegistrationState.name)
-        await message.answer("Ismingizni yuboring (1-100 belgi).")
+        await message.answer("Введите имя (1–100 символов)." if language == "ru" else "Ismingizni yuboring (1-100 belgi).")
 
 
 @router.message(RegistrationState.name, F.text)
@@ -230,13 +243,16 @@ async def receive_registration_name(
         await message.answer("Ism 1 dan 100 belgigacha bo'lishi kerak. Qayta kiriting.")
         return
     set_customer_name(database_path, customer.id, name)
+    profile = get_customer_by_telegram(database_path, customer.id)
+    language = str(profile.get("language", "uz")) if profile else "uz"
     await state.clear()
     await message.answer(
-        f"Xush kelibsiz, {name}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
+        f"Добро пожаловать, {name}! Выберите действие в меню." if language == "ru" else f"Xush kelibsiz, {name}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
         reply_markup=main_menu_keyboard(
             WEBAPP_URL,
             is_admin=is_admin(database_path, customer.id),
             is_courier=is_courier(database_path, customer.id),
+            language=language,
         ),
     )
 
@@ -270,6 +286,9 @@ async def save_and_notify_order(
     profile = get_customer_by_telegram(DATABASE_PATH, telegram_id)
     if profile is None or not profile["name"]:
         raise InvalidOrder("Buyurtma berish uchun avval botda /start orqali ro'yxatdan o'ting.")
+    unavailable_message = closed_message()
+    if unavailable_message:
+        raise InvalidOrder(unavailable_message)
     payload = dict(payload)
     payload["name"] = profile["name"]
     payload["phone"] = profile["phone"]
@@ -294,6 +313,8 @@ async def save_and_notify_order(
         user_id=cast(int, profile["id"]),
         idempotency_key=idempotency_key,
     )
+    if is_loyalty_reward_order(DATABASE_PATH, order_id):
+        order = replace(order, total=0, payment_method="on_receipt", loyalty_reward=True)
     await sync_order_reports(DATABASE_PATH)
     admin_notified = await notify_admin(
         bot, ADMIN_CHAT_ID, order_id, order, telegram_id
@@ -368,7 +389,7 @@ async def receive_order(message: Message, bot: Bot) -> None:
     if admin_notified:
         response = (
             f"Buyurtmangiz qabul qilindi! Raqami: #{order_id}. "
-            f"Jami: {order.total:,} so'm. Tez orada siz bilan bog'lanamiz."
+            f"Jami: {format_price(order.total)} so'm. Tez orada siz bilan bog'lanamiz."
         )
     else:
         response = (
@@ -461,7 +482,7 @@ async def main() -> None:
         webapp_url=WEBAPP_URL,
     )
     dispatcher.include_routers(
-        router, payments_router, shop_router, customer_features_router,
+        router, payments_router, shop_router, customer_features_router, business_features_router,
         operations_router, telegram_payments_router,
     )
 

@@ -11,6 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.order_actions import admin_order_keyboard
+from bot.orders import format_price
 from bot.order_store import (
     add_courier,
     claim_delivery_order,
@@ -66,7 +67,7 @@ def _order_text(order: dict[str, Any]) -> str:
         f"Holati: {STATUS_LABELS.get(str(order.get('status')), str(order.get('status')))}",
         f"Mijoz: {html.escape(str(order.get('customer_name', '')))}",
         f"Telefon: {html.escape(str(order.get('order_phone') or order.get('phone', '')))}",
-        f"Jami: {int(order.get('total', 0)):,} so'm",
+        f"Jami: {format_price(int(order.get('total', 0)))} so'm",
         f"To'lov: {html.escape(str(order.get('payment_status', 'unpaid')))}",
         f"Manzil: {html.escape(str(order.get('address', '')))}",
     ]
@@ -191,7 +192,7 @@ async def show_available_orders(callback: CallbackQuery, database_path: Path) ->
         await callback.answer("Kuryerlar uchun ruxsat yo'q.", show_alert=True)
         return
     orders = list_available_delivery_orders(database_path)
-    rows = [[InlineKeyboardButton(text=f"#{order['order_id']} · {order['customer_name']} · {int(order['total']):,} so'm", callback_data=f"ops:courier:claim:{order['order_id']}")] for order in orders]
+    rows = [[InlineKeyboardButton(text=f"#{order['order_id']} · {order['customer_name']} · {format_price(int(order['total']))} so'm", callback_data=f"ops:courier:claim:{order['order_id']}")] for order in orders]
     rows.append([InlineKeyboardButton(text="Mening buyurtmalarim", callback_data="ops:courier:mine")])
     await callback.answer()
     if isinstance(callback.message, Message):

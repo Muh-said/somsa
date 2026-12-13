@@ -16,8 +16,10 @@ from bot.order_store import (
     get_products,
     is_admin,
     list_customer_orders,
+    set_product_availability,
     update_product,
 )
+from bot.orders import format_price
 
 router = Router()
 PAGE_SIZE = 5
@@ -27,7 +29,17 @@ STATUS_LABELS = {
     "ready": "Tayyor", "on_the_way": "Yo'lda", "delivered": "Yetkazildi",
     "cancelled": "Bekor qilingan",
 }
+STATUS_LABELS_RU = {
+    "new": "Новый", "confirmed": "Подтверждён", "preparing": "Готовится",
+    "ready": "Готов", "on_the_way": "В пути", "delivered": "Доставлен",
+    "cancelled": "Отменён",
+}
 EDIT_FIELDS = {"name": "Nomi", "price": "Narxi", "description": "Tavsifi", "photo_file_id": "Rasmi"}
+
+
+def _status_label(status: str, language: str) -> str:
+    labels = STATUS_LABELS_RU if language == "ru" else STATUS_LABELS
+    return labels.get(status, status)
 
 
 class AddProductState(StatesGroup):
@@ -47,6 +59,9 @@ def _admin_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Mahsulot qo'shish", callback_data="admin:add")],
         [InlineKeyboardButton(text="Tahrirlash", callback_data="admin:edit:0")],
         [InlineKeyboardButton(text="O'chirish", callback_data="admin:delete:0")],
+        [InlineKeyboardButton(text="Mahsulot mavjudligi", callback_data="admin:stock:0")],
+        [InlineKeyboardButton(text="Bugungi statistika", callback_data="admin:stats")],
+        [InlineKeyboardButton(text="Mijozlarga xabar", callback_data="admin:broadcast")],
         [InlineKeyboardButton(text="Kuryerlarni boshqarish", callback_data="ops:couriers")],
     ])
 
@@ -55,7 +70,8 @@ def _product_picker(products: dict[str, dict[str, Any]], action: str, page: int)
     entries = list(products.items())
     start = max(page, 0) * PRODUCT_PAGE_SIZE
     rows = [[InlineKeyboardButton(
-        text=f"{item['name']} · {item['price']:,} so'm",
+        text=("✅ " if item.get("is_available", True) else "⛔ ")
+        + f"{item['name']} · {format_price(int(item['price']))} so'm",
         callback_data=f"admin:select:{action}:{product_id}",
     )] for product_id, item in entries[start:start + PRODUCT_PAGE_SIZE]]
     navigation: list[InlineKeyboardButton] = []
@@ -70,23 +86,25 @@ def _product_picker(products: dict[str, dict[str, Any]], action: str, page: int)
 
 
 @router.message(F.text == "📦 Buyurtmalarim")
+@router.message(F.text == "📦 Мои заказы")
 async def show_order_history(message: Message, database_path: Path) -> None:
     user = message.from_user
     profile = get_customer_by_telegram(database_path, user.id) if user else None
     if profile is None:
         await message.answer("Avval /start orqali ro'yxatdan o'ting.")
         return
+    russian = profile.get("language") == "ru"
     orders = list_customer_orders(database_path, cast(int, profile["id"]))
     if not orders:
-        await message.answer("Hozircha buyurtmalaringiz yo'q.")
+        await message.answer("Пока заказов нет." if russian else "Hozircha buyurtmalaringiz yo'q.")
         return
     rows = [[InlineKeyboardButton(
-        text=f"#{order['order_id']} · {cast(int, order['total']):,} so'm · {STATUS_LABELS.get(str(order['status']), str(order['status']))}",
+        text=f"#{order['order_id']} · {format_price(cast(int, order['total']))} so'm · {_status_label(str(order['status']), 'ru' if russian else 'uz')}",
         callback_data=f"history:show:{order['order_id']}",
     )] for order in orders]
     if len(orders) == PAGE_SIZE:
-        rows.append([InlineKeyboardButton(text="Keyingi ➡️", callback_data="history:page:1")])
-    await message.answer("📦 <b>Buyurtmalaringiz</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+        rows.append([InlineKeyboardButton(text="Далее ➡️" if russian else "Keyingi ➡️", callback_data="history:page:1")])
+    await message.answer("📦 <b>Ваши заказы</b>" if russian else "📦 <b>Buyurtmalaringiz</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("history:page:"))
@@ -95,21 +113,22 @@ async def show_order_history_page(callback: CallbackQuery, database_path: Path) 
     if profile is None or callback.data is None or not isinstance(callback.message, Message):
         await callback.answer("Avval /start orqali ro'yxatdan o'ting.", show_alert=True)
         return
+    russian = profile.get("language") == "ru"
     page = max(0, int(callback.data.rsplit(":", 1)[-1]))
     orders = list_customer_orders(database_path, cast(int, profile["id"]), page)
     rows = [[InlineKeyboardButton(
-        text=f"#{order['order_id']} · {cast(int, order['total']):,} so'm · {STATUS_LABELS.get(str(order['status']), str(order['status']))}",
+        text=f"#{order['order_id']} · {format_price(cast(int, order['total']))} so'm · {_status_label(str(order['status']), 'ru' if russian else 'uz')}",
         callback_data=f"history:show:{order['order_id']}",
     )] for order in orders]
     navigation: list[InlineKeyboardButton] = []
     if page:
-        navigation.append(InlineKeyboardButton(text="⬅️ Oldingi", callback_data=f"history:page:{page - 1}"))
+        navigation.append(InlineKeyboardButton(text="⬅️ Назад" if russian else "⬅️ Oldingi", callback_data=f"history:page:{page - 1}"))
     if len(orders) == PAGE_SIZE:
-        navigation.append(InlineKeyboardButton(text="Keyingi ➡️", callback_data=f"history:page:{page + 1}"))
+        navigation.append(InlineKeyboardButton(text="Далее ➡️" if russian else "Keyingi ➡️", callback_data=f"history:page:{page + 1}"))
     if navigation:
         rows.append(navigation)
     await callback.answer()
-    await callback.message.edit_text("📦 <b>Buyurtmalaringiz</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+    await callback.message.edit_text("📦 <b>Ваши заказы</b>" if russian else "📦 <b>Buyurtmalaringiz</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("history:show:"))
@@ -120,21 +139,22 @@ async def show_order_detail(callback: CallbackQuery, database_path: Path) -> Non
     if order is None or not isinstance(callback.message, Message):
         await callback.answer("Buyurtma topilmadi.", show_alert=True)
         return
+    russian = profile.get("language") == "ru" if profile else False
     try:
         parsed_items = json.loads(str(order["items_json"]))
     except (TypeError, json.JSONDecodeError):
         parsed_items = []
     items = cast(list[dict[str, Any]], parsed_items) if isinstance(parsed_items, list) else []
-    lines = [f"• {html.escape(str(item['name']))} × {int(item['quantity'])} — {int(item['unit_price']) * int(item['quantity']):,} so'm" for item in items]
-    body = [f"<b>Buyurtma #{html.escape(order_id)}</b>", f"Sana: {html.escape(str(order['created_at']))}", f"Holati: {STATUS_LABELS.get(str(order['status']), str(order['status']))}", f"To'lov: {str(order['payment_method'])} · {str(order['payment_status'])}", f"Telefon: {html.escape(str(order['order_phone']))}", f"Turi: {'Yetkazib berish' if order['fulfillment'] == 'delivery' else 'Olib ketish'}"]
+    lines = [f"• {html.escape(str(item['name']))} × {int(item['quantity'])} — {format_price(int(item['unit_price']) * int(item['quantity']))} so'm" for item in items]
+    body = [f"<b>{'Заказ' if russian else 'Buyurtma'} #{html.escape(order_id)}</b>", f"{'Дата' if russian else 'Sana'}: {html.escape(str(order['created_at']))}", f"{'Статус' if russian else 'Holati'}: {_status_label(str(order['status']), 'ru' if russian else 'uz')}", f"{'Оплата' if russian else 'To\'lov'}: {str(order['payment_method'])} · {str(order['payment_status'])}", f"{'Телефон' if russian else 'Telefon'}: {html.escape(str(order['order_phone']))}", f"{'Получение' if russian else 'Turi'}: {'Доставка' if russian and order['fulfillment'] == 'delivery' else 'Самовывоз' if russian else 'Yetkazib berish' if order['fulfillment'] == 'delivery' else 'Olib ketish'}"]
     if order["address"]:
-        body.append(f"Manzil: {html.escape(str(order['address']))}")
+        body.append(f"{'Адрес' if russian else 'Manzil'}: {html.escape(str(order['address']))}")
     if order["note"]:
-        body.append(f"Izoh: {html.escape(str(order['note']))}")
-    body.extend(["", *lines, "", f"<b>Jami: {cast(int, order['total']):,} so'm</b>"])
+        body.append(f"{'Комментарий' if russian else 'Izoh'}: {html.escape(str(order['note']))}")
+    body.extend(["", *lines, "", f"<b>Jami: {format_price(cast(int, order['total']))} so'm</b>"])
     await callback.answer()
     await callback.message.edit_text("\n".join(body), reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="⬅️ Buyurtmalar", callback_data="history:page:0")
+        InlineKeyboardButton(text="⬅️ Заказы" if russian else "⬅️ Buyurtmalar", callback_data="history:page:0")
     ]]), parse_mode="HTML")
 
 
@@ -226,7 +246,7 @@ async def add_product_photo(message: Message, state: FSMContext, database_path: 
     await state.update_data(photo_file_id=message.photo[-1].file_id)
     await message.answer_photo(
         photo=message.photo[-1].file_id,
-        caption=f"<b>{html.escape(str(data['name']))}</b> · {int(data['price']):,} so'm\n{html.escape(str(data['description']))}",
+        caption=f"<b>{html.escape(str(data['name']))}</b> · {format_price(int(data['price']))} so'm\n{html.escape(str(data['description']))}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Tasdiqlash", callback_data="admin:add:confirm"),
             InlineKeyboardButton(text="Bekor qilish", callback_data="admin:cancel"),
@@ -271,6 +291,46 @@ async def choose_product_to_delete(callback: CallbackQuery, database_path: Path)
     await callback.answer()
     if isinstance(callback.message, Message):
         await callback.message.edit_text("O'chirish uchun mahsulotni tanlang:", reply_markup=_product_picker(get_products(database_path), "delete", page))
+
+
+@router.callback_query(F.data.regexp(r"^admin:stock:\d+$"))
+async def choose_product_stock_page(callback: CallbackQuery, database_path: Path) -> None:
+    if not is_admin(database_path, callback.from_user.id):
+        await callback.answer("Bu amal faqat admin uchun.", show_alert=True)
+        return
+    page = int((callback.data or "admin:stock:0").rsplit(":", 1)[-1])
+    products = get_products(database_path, available_only=False)
+    await callback.answer()
+    if isinstance(callback.message, Message):
+        await callback.message.edit_text(
+            "Mavjudligi o'zgartiriladigan mahsulotni tanlang:",
+            reply_markup=_product_picker(products, "stock", page),
+        )
+
+
+@router.callback_query(F.data.startswith("admin:select:stock:"))
+async def toggle_product_stock(callback: CallbackQuery, database_path: Path) -> None:
+    if not is_admin(database_path, callback.from_user.id):
+        await callback.answer("Bu amal faqat admin uchun.", show_alert=True)
+        return
+    product_id = (callback.data or "").rsplit(":", 1)[-1]
+    products = get_products(database_path, available_only=False)
+    product = products.get(product_id)
+    if product is None:
+        await callback.answer("Mahsulot topilmadi.", show_alert=True)
+        return
+    available = not bool(product.get("is_available", True))
+    if not set_product_availability(database_path, product_id, available):
+        await callback.answer("Mahsulot holati o'zgartirilmadi.", show_alert=True)
+        return
+    await callback.answer("Mavjud" if available else "Tugagan")
+    if isinstance(callback.message, Message):
+        await callback.message.edit_text(
+            "Mahsulot holati yangilandi:",
+            reply_markup=_product_picker(
+                get_products(database_path, available_only=False), "stock", 0
+            ),
+        )
 
 
 @router.callback_query(F.data.startswith("admin:select:edit:"))

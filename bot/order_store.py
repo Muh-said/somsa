@@ -7,10 +7,10 @@ import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from bot.catalog import PRODUCTS
-from bot.orders import Order
+from bot.orders import Order, format_price
 
 TENANT_ID = os.getenv("TENANT_ID", "default").strip() or "default"
 
@@ -57,6 +57,7 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         "lat": "REAL",
         "lng": "REAL",
         "courier_id": "INTEGER",
+        "loyalty_reward": "INTEGER NOT NULL DEFAULT 0",
     }
     for column, definition in migrations.items():
         if column not in columns:
@@ -73,6 +74,7 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL,
             phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
             role TEXT NOT NULL DEFAULT 'customer',
+            language TEXT NOT NULL DEFAULT 'uz',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(tenant_id, phone)
         );
@@ -86,6 +88,7 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL,
             price INTEGER NOT NULL CHECK(price > 0), description TEXT NOT NULL DEFAULT '',
             photo_file_id TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1,
+            is_available INTEGER NOT NULL DEFAULT 1,
             created_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(tenant_id, product_id)
@@ -112,8 +115,27 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             amount INTEGER NOT NULL, currency TEXT NOT NULL,
             external_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(tenant_id, provider, external_id)
+        );
+        CREATE TABLE IF NOT EXISTS blocked_broadcast_users (
+            tenant_id TEXT NOT NULL, telegram_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(tenant_id, telegram_id)
+        );
+        CREATE TABLE IF NOT EXISTS loyalty_reward_claims (
+            tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            milestone INTEGER NOT NULL, order_id TEXT NOT NULL,
+            PRIMARY KEY(tenant_id, user_id, milestone),
+            UNIQUE(tenant_id, order_id)
         );"""
     )
+    user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+    if "language" not in user_columns:
+        connection.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'uz'")
+    product_columns = {row[1] for row in connection.execute("PRAGMA table_info(products)")}
+    if "is_available" not in product_columns:
+        connection.execute(
+            "ALTER TABLE products ADD COLUMN is_available INTEGER NOT NULL DEFAULT 1"
+        )
     connection.executemany(
         "INSERT OR IGNORE INTO products (tenant_id, product_id, name, price) VALUES (?, ?, ?, ?)",
         [(TENANT_ID, key, value["name"], value["price"]) for key, value in PRODUCTS.items()],
@@ -138,7 +160,7 @@ def get_customer_by_telegram(database_path: Path, telegram_id: int) -> dict[str,
         ensure_schema(connection)
         connection.row_factory = sqlite3.Row
         row = connection.execute(
-            "SELECT u.id, u.phone, u.name, u.role FROM users u JOIN telegram_links l ON l.user_id = u.id WHERE l.telegram_id = ? AND l.tenant_id = ?",
+            "SELECT u.id, u.phone, u.name, u.role, u.language FROM users u JOIN telegram_links l ON l.user_id = u.id WHERE l.telegram_id = ? AND l.tenant_id = ?",
             (telegram_id, TENANT_ID),
         ).fetchone()
         return dict(row) if row else None
@@ -198,6 +220,18 @@ def set_customer_name(database_path: Path, telegram_id: int, name: str) -> None:
         )
 
 
+def set_customer_language(database_path: Path, telegram_id: int, language: str) -> bool:
+    if language not in {"uz", "ru"}:
+        return False
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        cursor = connection.execute(
+            "UPDATE users SET language = ? WHERE id = (SELECT user_id FROM telegram_links WHERE telegram_id = ? AND tenant_id = ?)",
+            (language, telegram_id, TENANT_ID),
+        )
+        return cursor.rowcount == 1
+
+
 def record_onboarding_attempt(database_path: Path, telegram_id: int) -> bool:
     now = time.time()
     with closing(sqlite3.connect(database_path)) as connection, connection:
@@ -221,15 +255,19 @@ def record_onboarding_attempt(database_path: Path, telegram_id: int) -> bool:
         return True
 
 
-def get_products(database_path: Path, *, active_only: bool = True) -> dict[str, dict[str, object]]:
+def get_products(
+    database_path: Path, *, active_only: bool = True, available_only: bool = True
+) -> dict[str, dict[str, object]]:
     database_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(database_path)) as connection, connection:
         ensure_schema(connection)
-        query = "SELECT product_id, name, price, description, photo_file_id FROM products WHERE tenant_id = ?"
+        query = "SELECT product_id, name, price, description, photo_file_id, is_available FROM products WHERE tenant_id = ?"
         if active_only:
             query += " AND is_active = 1"
+        if available_only:
+            query += " AND is_available = 1"
         return {
-            str(row[0]): {"name": str(row[1]), "price": int(row[2]), "description": str(row[3]), "photo_file_id": str(row[4])}
+            str(row[0]): {"name": str(row[1]), "price": int(row[2]), "description": str(row[3]), "photo_file_id": str(row[4]), "is_available": bool(row[5])}
             for row in connection.execute(query + " ORDER BY created_at, product_id", (TENANT_ID,))
         }
 
@@ -267,6 +305,16 @@ def deactivate_product(database_path: Path, product_id: str) -> bool:
         return cursor.rowcount == 1
 
 
+def set_product_availability(database_path: Path, product_id: str, available: bool) -> bool:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        cursor = connection.execute(
+            "UPDATE products SET is_available = ?, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = ? AND product_id = ? AND is_active = 1",
+            (int(available), TENANT_ID, product_id),
+        )
+        return cursor.rowcount == 1
+
+
 def list_customer_orders(database_path: Path, user_id: int, page: int = 0) -> list[dict[str, object]]:
     with closing(sqlite3.connect(database_path)) as connection, connection:
         ensure_schema(connection)
@@ -282,10 +330,90 @@ def get_customer_order(database_path: Path, user_id: int, order_id: str) -> dict
         ensure_schema(connection)
         connection.row_factory = sqlite3.Row
         row = connection.execute(
-            "SELECT order_id, total, status, created_at, items_json, order_phone, fulfillment, address, note, payment_method, payment_status FROM orders WHERE tenant_id = ? AND user_id = ? AND order_id = ?",
+            "SELECT order_id, total, status, created_at, items_json, order_phone, fulfillment, address, note, payment_method, payment_status, loyalty_reward FROM orders WHERE tenant_id = ? AND user_id = ? AND order_id = ?",
             (TENANT_ID, user_id, order_id),
         ).fetchone()
         return dict(row) if row else None
+
+
+def get_latest_customer_order(database_path: Path, user_id: int) -> dict[str, object] | None:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        connection.row_factory = sqlite3.Row
+        row = connection.execute(
+            "SELECT order_id, items_json, created_at FROM orders WHERE tenant_id = ? AND user_id = ? AND status != 'cancelled' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (TENANT_ID, user_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def is_loyalty_reward_order(database_path: Path, order_id: str) -> bool:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        row = connection.execute(
+            "SELECT loyalty_reward FROM orders WHERE tenant_id = ? AND order_id = ?",
+            (TENANT_ID, order_id),
+        ).fetchone()
+        return bool(row and row[0])
+
+
+def list_broadcast_recipients(database_path: Path) -> list[int]:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        return [int(row[0]) for row in connection.execute(
+            """SELECT DISTINCT l.telegram_id FROM telegram_links l
+               JOIN users u ON u.id = l.user_id AND u.tenant_id = l.tenant_id
+               LEFT JOIN blocked_broadcast_users b
+                 ON b.tenant_id = l.tenant_id AND b.telegram_id = l.telegram_id
+               WHERE l.tenant_id = ? AND u.role = 'customer' AND b.telegram_id IS NULL
+               ORDER BY l.telegram_id""",
+            (TENANT_ID,),
+        )]
+
+
+def mark_broadcast_blocked(database_path: Path, telegram_id: int) -> None:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        connection.execute(
+            "INSERT OR IGNORE INTO blocked_broadcast_users (tenant_id, telegram_id) VALUES (?, ?)",
+            (TENANT_ID, telegram_id),
+        )
+
+
+def get_daily_statistics(database_path: Path, day: str) -> dict[str, object]:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        rows = connection.execute(
+            "SELECT total, user_id, telegram_id, items_json FROM orders WHERE tenant_id = ? AND status = 'delivered' AND substr(created_at, 1, 10) = ?",
+            (TENANT_ID, day),
+        ).fetchall()
+    product_totals: dict[str, int] = {}
+    customer_ids: set[int] = set()
+    revenue = 0
+    for total, user_id, telegram_id, items_json in rows:
+        revenue += int(total)
+        customer_ids.add(int(user_id if user_id is not None else telegram_id))
+        try:
+            items: object = json.loads(str(items_json))
+        except (TypeError, json.JSONDecodeError):
+            items = []
+        if isinstance(items, list):
+            for raw_item in items:
+                if not isinstance(raw_item, dict):
+                    continue
+                item = cast(dict[str, Any], raw_item)
+                name = str(item.get("name", ""))
+                quantity = item.get("quantity", 0)
+                if name and isinstance(quantity, int) and not isinstance(quantity, bool):
+                    product_totals[name] = product_totals.get(name, 0) + quantity
+    top_product = max(product_totals, key=lambda name: product_totals[name]) if product_totals else ""
+    return {
+        "revenue": revenue,
+        "orders": len(rows),
+        "customers": len(customer_ids),
+        "top_product": top_product,
+        "top_product_quantity": product_totals.get(top_product, 0),
+    }
 
 
 def add_courier(database_path: Path, identifier: str, added_by: int) -> int | None:
@@ -416,6 +544,11 @@ def transition_order_status(database_path: Path, order_id: str, status: str) -> 
         )
         if cursor.rowcount != 1:
             return None
+        if status == "cancelled":
+            connection.execute(
+                "DELETE FROM loyalty_reward_claims WHERE tenant_id = ? AND order_id = ?",
+                (TENANT_ID, order_id),
+            )
         connection.row_factory = sqlite3.Row
         row = connection.execute(
             """SELECT o.order_id, o.user_id, o.telegram_id, o.status, o.fulfillment,
@@ -560,7 +693,7 @@ def save_order(
         serialized_items = json.dumps(
             [line.__dict__ for line in order.lines], ensure_ascii=False
         )
-        connection.execute(
+        insert_cursor = connection.execute(
             """INSERT OR IGNORE INTO orders (
                 order_id, telegram_id, username, customer_name, phone,
                 fulfillment, address, note, items_json, total, payment_method,
@@ -605,6 +738,22 @@ def save_order(
                 if actual != expected:
                     raise ValueError("Idempotency key boshqa buyurtma ma'lumotlari bilan ishlatilgan.")
                 order_id = str(existing[0])
+        if insert_cursor.rowcount == 1 and user_id is not None:
+            completed = connection.execute(
+                "SELECT COUNT(*) FROM orders WHERE tenant_id = ? AND user_id = ? AND status = 'delivered'",
+                (TENANT_ID, user_id),
+            ).fetchone()[0]
+            if int(completed) % 10 == 9:
+                milestone = int(completed) + 1
+                claim = connection.execute(
+                    "INSERT OR IGNORE INTO loyalty_reward_claims (tenant_id, user_id, milestone, order_id) VALUES (?, ?, ?, ?)",
+                    (TENANT_ID, user_id, milestone, order_id),
+                )
+                if claim.rowcount == 1:
+                    connection.execute(
+                        "UPDATE orders SET total = 0, payment_method = 'on_receipt', payment_status = 'paid', loyalty_reward = 1 WHERE tenant_id = ? AND order_id = ?",
+                        (TENANT_ID, order_id),
+                    )
     return order_id
 
 
@@ -654,7 +803,7 @@ def payment_label(method: str, status: str) -> str:
 def format_order(order_id: str, order: Order, telegram_id: int) -> str:
     items = "\n".join(
         f"• {html.escape(line.name)} × {line.quantity} = "
-        f"{line.unit_price * line.quantity:,} so'm"
+        f"{format_price(line.unit_price * line.quantity)} so'm"
         for line in order.lines
     )
     payment = payment_label(order.payment_method, "unpaid")
@@ -671,5 +820,7 @@ def format_order(order_id: str, order: Order, telegram_id: int) -> str:
         details.append(f"Manzil: {html.escape(order.address)}")
     if order.note:
         details.append(f"Izoh: {html.escape(order.note)}")
-    details.extend(["", items, "", f"<b>Jami: {order.total:,} so'm</b>"])
+    details.extend(["", items, "", f"<b>Jami: {format_price(order.total)} so'm</b>"])
+    if order.loyalty_reward:
+        details.append("🎁 Har 10-buyurtma bonusi: bepul")
     return "\n".join(details)
