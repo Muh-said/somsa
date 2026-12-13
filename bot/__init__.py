@@ -1,0 +1,1 @@
+"""Somsa ordering Telegram bot."""

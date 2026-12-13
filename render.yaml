@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: ur-somsa-telegram-bot
+    runtime: python
+    region: frankfurt
+    plan: free
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m bot.main
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_CHAT_ID
+        sync: false
+      - key: DATABASE_PATH
+        value: /tmp/ur_somsa_orders.sqlite3
+      - key: WEBAPP_URL
+        value: https://ur-somsa-telegram-bot.onrender.com
+      - key: SHEET_ID
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: CLICK_CARD_NUMBER
+        sync: false
+      - key: CLICK_CARD_HOLDER
+        sync: false
+      - key: SHEET_WEBHOOK_URL
+        sync: false
+      - key: SHEET_WEBHOOK_SECRET
+        sync: false

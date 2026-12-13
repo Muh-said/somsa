@@ -1,0 +1,326 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.types import (
+    MenuButtonWebApp,
+    Message,
+    WebAppInfo,
+)
+from aiohttp import web
+from dotenv import load_dotenv
+
+from bot.keyboards import main_menu_keyboard
+from bot.google_sheets import retry_pending_order_reports, sync_order_reports
+from bot.notifications import notify_admin
+from bot.orders import InvalidOrder, build_order
+from bot.order_store import save_order
+from bot.payments import click_card, router as payments_router
+from bot.telegram_shop import router as shop_router
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+logger = logging.getLogger("ur_somsa_bot")
+router = Router()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+WEBAPP_BASE_URL = os.getenv("WEBAPP_URL", "").strip() or (
+    f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()}"
+    if os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    else ""
+)
+ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "").strip()
+PORT = int(os.getenv("PORT", "8080"))
+DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(ROOT / "ur_somsa_orders.sqlite3")))
+
+
+def version_webapp_url(url: str) -> str:
+    if not url:
+        return ""
+    parsed_url = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parsed_url.query, keep_blank_values=True)
+        if key != "ui"
+    ]
+    query.append(("ui", "ur-somsa-ui-1"))
+    return urlunsplit(parsed_url._replace(query=urlencode(query)))
+
+
+WEBAPP_URL = version_webapp_url(WEBAPP_BASE_URL)
+
+
+class InvalidInitData(ValueError):
+    pass
+
+
+def validate_telegram_init_data(init_data: str) -> dict[str, Any]:
+    if not BOT_TOKEN:
+        raise InvalidInitData("BOT_TOKEN sozlanmagan.")
+
+    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = pairs.pop("hash", "")
+    if not received_hash:
+        raise InvalidInitData("Telegram imzosi topilmadi.")
+
+    data_check_string = "\n".join(
+        f"{key}={value}" for key, value in sorted(pairs.items())
+    )
+    secret_key = hmac.new(
+        b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256
+    ).digest()
+    calculated_hash = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(calculated_hash, received_hash):
+        raise InvalidInitData("Telegram imzosi noto'g'ri.")
+
+    try:
+        auth_date = int(pairs.get("auth_date", "0"))
+    except (TypeError, ValueError) as exc:
+        raise InvalidInitData("Telegram sessiyasi yaroqsiz.") from exc
+    if auth_date <= 0 or time.time() - auth_date > 86400:
+        raise InvalidInitData("Telegram sessiyasi eskirgan.")
+
+    try:
+        parsed_user: Any = json.loads(pairs.get("user", "{}"))
+    except json.JSONDecodeError as exc:
+        raise InvalidInitData("Telegram foydalanuvchisi aniqlanmadi.") from exc
+
+    if not isinstance(parsed_user, dict):
+        raise InvalidInitData("Telegram foydalanuvchisi aniqlanmadi.")
+    user: dict[str, Any] = cast(dict[str, Any], parsed_user)
+    user_id = user.get("id")
+    if isinstance(user_id, bool) or not isinstance(user_id, int):
+        raise InvalidInitData("Telegram foydalanuvchisi aniqlanmadi.")
+    return user
+
+
+@router.message(CommandStart())
+async def show_menu(message: Message) -> None:
+    await message.answer(
+        "Xush kelibsiz! Buyurtma uchun quyidagi tugmalardan foydalaning.",
+        reply_markup=main_menu_keyboard(WEBAPP_URL),
+    )
+
+
+@router.message(Command("myid"))
+async def show_telegram_id(message: Message) -> None:
+    customer = message.from_user
+    if customer is None:
+        return
+    await message.answer(f"Telegram ID raqamingiz: {customer.id}")
+
+
+async def save_and_notify_order(
+    bot: Bot,
+    payload: dict[str, Any],
+    telegram_user: dict[str, Any],
+) -> tuple[str, int, bool, str]:
+    telegram_id = telegram_user.get("id")
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise InvalidInitData("Telegram foydalanuvchisi aniqlanmadi.")
+    first_name = telegram_user.get("first_name", "")
+    last_name = telegram_user.get("last_name", "")
+    telegram_name = " ".join(
+        value
+        for value in (first_name, last_name)
+        if isinstance(value, str) and value
+    )
+    username = telegram_user.get("username", "")
+    if not isinstance(username, str):
+        username = ""
+    order = build_order(payload, telegram_name=telegram_name)
+    if order.payment_method == "click" and click_card() is None:
+        raise InvalidOrder("Click orqali to'lov hozircha ulanmagan.")
+    order_id = save_order(
+        order,
+        telegram_id,
+        username,
+        DATABASE_PATH,
+    )
+    await sync_order_reports(DATABASE_PATH)
+    admin_notified = await notify_admin(
+        bot, ADMIN_CHAT_ID, order_id, order, telegram_id
+    )
+    return order_id, order.total, admin_notified, order.payment_method
+
+
+@router.message(F.web_app_data)
+async def receive_order(message: Message, bot: Bot) -> None:
+    customer = message.from_user
+    web_app_data = message.web_app_data
+    if customer is None or web_app_data is None:
+        return
+    try:
+        raw_data = web_app_data.data
+        if len(raw_data) > 4096:
+            raise InvalidOrder("Buyurtma ma'lumotlari juda katta.")
+        payload = json.loads(raw_data)
+        order = build_order(payload, telegram_name=customer.full_name)
+    except (json.JSONDecodeError, InvalidOrder) as exc:
+        await message.answer(str(exc) or "Buyurtmani tekshirib qayta yuboring.")
+        return
+    order_id = save_order(
+        order,
+        customer.id,
+        customer.username or "",
+        DATABASE_PATH,
+    )
+    await sync_order_reports(DATABASE_PATH)
+    admin_notified = await notify_admin(
+        bot, ADMIN_CHAT_ID, order_id, order, customer.id
+    )
+
+    if admin_notified:
+        response = (
+            f"Buyurtmangiz qabul qilindi! Raqami: #{order_id}. "
+            f"Jami: {order.total:,} so'm. Tez orada siz bilan bog'lanamiz."
+        )
+    else:
+        response = (
+            f"Buyurtma #{order_id} saqlandi, ammo admin'ga xabar yetkazilmadi. "
+            "Iltimos, do'kon bilan boshqa usulda bog'laning."
+        )
+    await message.answer(response)
+
+
+async def health(request: web.Request) -> web.Response:
+    return web.json_response(
+        {"status": "ok", "service": request.app["service_name"]}
+    )
+
+
+async def index(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(
+        request.app["index_path"], headers={"Cache-Control": "no-cache"}
+    )
+
+
+async def api_config(request: web.Request) -> web.Response:
+    return web.json_response({"click_enabled": click_card() is not None})
+
+
+async def api_create_order(request: web.Request) -> web.Response:
+    bot = request.app["bot"]
+    try:
+        raw_payload = await request.json()
+        if not isinstance(raw_payload, dict):
+            raise InvalidOrder("Buyurtma ma'lumotlari noto'g'ri.")
+        payload = cast(dict[str, Any], raw_payload)
+        init_data = request.headers.get("X-Telegram-Init-Data", "")
+        telegram_user = validate_telegram_init_data(init_data)
+        order_id, total, admin_status, payment_method = await save_and_notify_order(
+            bot, payload, telegram_user
+        )
+        payment = (
+            {"method": "click", **(click_card() or {})}
+            if payment_method == "click"
+            else {"method": "on_receipt"}
+        )
+        return web.json_response(
+            {
+                "ok": True,
+                "order_id": order_id,
+                "total": total,
+                "admin_notified": admin_status,
+                "payment": payment,
+            }
+        )
+    except (InvalidInitData, InvalidOrder, json.JSONDecodeError) as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    except Exception:
+        logger.exception("Mini App buyurtmasini qabul qilib bo'lmadi")
+        return web.json_response(
+            {"ok": False, "error": "Buyurtmani saqlab bo'lmadi. Qayta urinib ko'ring."},
+            status=500,
+        )
+
+
+async def serve_webapp(runner: web.AppRunner) -> None:
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    logger.info("Mini App server http://localhost:%s manzilda ishga tushdi", PORT)
+
+
+async def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    if not BOT_TOKEN:
+        raise SystemExit("BOT_TOKEN .env faylida ko'rsatilishi kerak.")
+    if not ADMIN_CHAT_ID:
+        logger.warning("ADMIN_CHAT_ID is empty; order notifications are disabled.")
+    else:
+        try:
+            int(ADMIN_CHAT_ID)
+        except ValueError:
+            logger.error("ADMIN_CHAT_ID must be a numeric Telegram chat ID.")
+    bot = Bot(token=BOT_TOKEN)
+    dispatcher = Dispatcher(
+        database_path=DATABASE_PATH,
+        admin_chat_id=ADMIN_CHAT_ID,
+        webapp_url=WEBAPP_URL,
+    )
+    dispatcher.include_routers(router, payments_router, shop_router)
+
+    app = web.Application()
+    app["bot"] = bot
+    app["service_name"] = "ur_somsa_bot"
+    app["index_path"] = ROOT / "webapp" / "index.html"
+    app.router.add_get("/health", health)
+    app.router.add_get("/api/config", api_config)
+    app.router.add_post("/api/orders", api_create_order)
+    app.router.add_static("/assets/", ROOT / "webapp", show_index=False)
+    app.router.add_get("/", index)
+    runner = web.AppRunner(app)
+    await serve_webapp(runner)
+    sheets_retry_task = asyncio.create_task(
+        retry_pending_order_reports(DATABASE_PATH)
+    )
+
+    if WEBAPP_URL and urlparse(WEBAPP_URL).scheme == "https":
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Ur Somsa",
+                    web_app=WebAppInfo(url=WEBAPP_URL),
+                )
+            )
+        except Exception:
+            logger.exception("Telegram Mini App menyu tugmasini sozlab bo'lmadi")
+    elif WEBAPP_URL:
+        logger.warning("WEBAPP_URL HTTPS bo'lishi kerak; Telegram tugmasi sozlanmadi")
+
+    try:
+        await bot.delete_webhook(drop_pending_updates=False)
+        polling_runner = cast(
+            Callable[..., Awaitable[None]],
+            getattr(dispatcher, "start_polling"),
+        )
+        await polling_runner(bot)
+    finally:
+        sheets_retry_task.cancel()
+        await asyncio.gather(sheets_retry_task, return_exceptions=True)
+        await runner.cleanup()
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
