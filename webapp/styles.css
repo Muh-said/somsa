@@ -197,6 +197,8 @@ textarea { min-height: 62px; resize: none; }
 .submit-order:active { transform: scale(.97); }
 .submit-order:disabled { opacity: .7; cursor: wait; }
 .form-hint { margin: 2px 0 0; color: var(--muted); text-align: center; font-size: 12px; }
+.location-button { min-height: 42px; padding: 0 14px; border: 1px solid var(--rim); border-radius: 12px; background: var(--glass); color: var(--green); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+#location-status { text-align: left; }
 
 /* ---------- Done / payment view ---------- */
 #view-done { display: grid; gap: 10px; text-align: center; padding-bottom: 4px; }

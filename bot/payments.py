@@ -7,7 +7,8 @@ from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.google_sheets import sync_order_reports
-from bot.order_store import set_payment_status
+from bot.order_actions import admin_order_keyboard
+from bot.order_store import is_admin, set_payment_status
 
 logger = logging.getLogger("ur_somsa_bot.payments")
 router = Router()
@@ -40,10 +41,18 @@ async def review_payment(
     callback: CallbackQuery, bot: Bot, database_path: Path, admin_chat_id: str
 ) -> None:
     message = callback.message
-    if not admin_chat_id or not isinstance(message, Message) or str(message.chat.id) != admin_chat_id:
+    if (
+        not admin_chat_id
+        or not isinstance(message, Message)
+        or str(message.chat.id) != admin_chat_id
+        or not is_admin(database_path, callback.from_user.id)
+    ):
         await callback.answer("Ruxsat yo'q.", show_alert=True)
         return
     _, action, order_id = (callback.data or "").split(":", 2)
+    if action not in {"ok", "no"}:
+        await callback.answer("To'lov amali noto'g'ri.", show_alert=True)
+        return
     status = "paid" if action == "ok" else "cancelled"
     order = set_payment_status(database_path, order_id, status)
     if order is None:
@@ -51,7 +60,12 @@ async def review_payment(
         return
     await callback.answer("Saqlandi.")
     verdict = "✅ To'lov tasdiqlandi" if status == "paid" else "❌ To'lov bekor qilindi"
-    await message.edit_text(f"{message.html_text}\n\n<b>{verdict}</b>", parse_mode="HTML", reply_markup=None)
+    previous_text = message.html_text or ""
+    await message.edit_text(
+        f"{previous_text}\n\n<b>{verdict}</b>",
+        parse_mode="HTML",
+        reply_markup=admin_order_keyboard(order_id),
+    )
     text = (
         f"✅ #{order_id} buyurtma uchun to'lov qabul qilindi. Rahmat!"
         if status == "paid"

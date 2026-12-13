@@ -3,8 +3,8 @@ import logging
 from aiogram import Bot
 
 from bot.order_store import format_order
+from bot.order_actions import admin_order_keyboard
 from bot.orders import Order
-from bot.payments import payment_review_keyboard
 
 logger = logging.getLogger("ur_somsa_bot.notifications")
 
@@ -37,10 +37,8 @@ async def notify_admin(
             chat_id,
             format_order(order_id, order, telegram_id),
             parse_mode="HTML",
-            reply_markup=(
-                payment_review_keyboard(order_id)
-                if order.payment_method == "click"
-                else None
+            reply_markup=admin_order_keyboard(
+                order_id, click_payment=order.payment_method == "click"
             ),
         )
     except Exception:

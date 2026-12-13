@@ -9,9 +9,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/styles.css?v=ur-somsa-ui-1">
+    <link rel="stylesheet" href="/assets/styles.css?v=ur-somsa-ui-2">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/assets/app.js?v=ur-somsa-ui-1" defer></script>
+    <script src="/assets/translations.js?v=ur-somsa-i18n-1" defer></script>
+    <script src="/assets/app.js?v=ur-somsa-ui-2" defer></script>
   </head>
   <body>
     <main class="page-shell">
@@ -20,43 +21,47 @@
           <span class="brand-mark" aria-hidden="true"><span></span></span>
           <span class="brand-name">ur <span>somsa</span></span>
         </a>
-        <div class="location glass"><span class="location-dot"></span><span>Toshkent</span><span class="location-divider">/</span><span>15–25 daq</span></div>
+        <div class="topbar-actions">
+          <div class="language-picker"><button class="language-toggle" id="language-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Tilni tanlash"><span id="language-current">UZ</span><span aria-hidden="true">⌄</span></button><div class="language-menu" id="language-menu" role="menu" hidden></div></div>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false" aria-label="Tun rejimiga o'tish" title="Tun rejimiga o'tish"><span id="theme-icon" aria-hidden="true">☾</span></button>
+          <div class="location glass"><span class="location-dot"></span><span data-i18n="location.city">Toshkent</span><span class="location-divider">/</span><span data-i18n="location.eta">15–25 daq</span></div>
+        </div>
       </header>
 
       <section class="hero" id="top" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow">UR SOMSA · HAR KUNI YANGI</p>
-          <h1 id="hero-title">Issiq somsa,<br><em>ko‘ngilga yaqin.</em></h1>
-          <p class="hero-note">Yangi pishgan somsani tanlang. Dasturxoningizga issiqligida yetkazamiz.</p>
-          <a class="hero-link glass-btn" href="#menu">Menyuni ko‘rish <span aria-hidden="true">↓</span></a>
+          <p class="eyebrow" data-i18n="hero.eyebrow">UR SOMSA · HAR KUNI YANGI</p>
+          <h1 id="hero-title"><span data-i18n="hero.title1">Issiq somsa,</span><br><em data-i18n="hero.title2">ko‘ngilga yaqin.</em></h1>
+          <p class="hero-note" data-i18n="hero.note">Yangi pishgan somsani tanlang. Dasturxoningizga issiqligida yetkazamiz.</p>
+          <a class="hero-link glass-btn" href="#menu"><span data-i18n="hero.link">Menyuni ko‘rish</span><span aria-hidden="true">↓</span></a>
         </div>
-        <div class="hero-image" role="img" aria-label="Yangi pishgan somsa dasturxonda">
-          <span class="hero-stamp">ISSIQ<br>YANGI</span>
-          <span class="hero-image-caption">Har luqmada mehr bor.</span>
+        <div class="hero-image" role="img" aria-label="Yangi pishgan somsa dasturxonda" data-i18n-aria="hero.image">
+          <span class="hero-stamp"><span data-i18n="hero.stamp1">ISSIQ</span><br><span data-i18n="hero.stamp2">YANGI</span></span>
+          <span class="hero-image-caption" data-i18n="hero.caption">Har luqmada mehr bor.</span>
         </div>
       </section>
 
       <section class="menu-section" id="menu" aria-labelledby="menu-title">
         <div class="section-heading">
-          <div><p class="eyebrow">BIZNING TANLOV</p><h2 id="menu-title">Bugungi menyu</h2></div>
+          <div><p class="eyebrow" data-i18n="menu.eyebrow">BIZNING TANLOV</p><h2 id="menu-title" data-i18n="menu.title">Bugungi menyu</h2></div>
           <span class="menu-count" id="menu-count">6 ta somsa</span>
         </div>
         <nav class="categories glass" id="categories" aria-label="Somsa turi">
           <span class="category-thumb" id="category-thumb" aria-hidden="true"></span>
-          <button class="category active" type="button" data-category="all">Barchasi</button>
-          <button class="category" type="button" data-category="meat">Go'shtli</button>
-          <button class="category" type="button" data-category="chicken">Tovuqli</button>
-          <button class="category" type="button" data-category="vegetarian">Sabzavotli</button>
+          <button class="category active" type="button" data-category="all" data-i18n="category.all">Barchasi</button>
+          <button class="category" type="button" data-category="meat" data-i18n="category.meat">Go'shtli</button>
+          <button class="category" type="button" data-category="chicken" data-i18n="category.chicken">Tovuqli</button>
+          <button class="category" type="button" data-category="vegetarian" data-i18n="category.vegetarian">Sabzavotli</button>
         </nav>
         <div class="product-grid" id="product-grid"></div>
       </section>
 
-      <footer class="footer"><span>ur somsa</span><span>Tandir ta’mi. Har kuni.</span></footer>
+      <footer class="footer"><span data-i18n="footer.brand">ur somsa</span><span data-i18n="footer.note">Tandir ta’mi. Har kuni.</span></footer>
     </main>
 
-    <button class="cart-bar" id="cart-bar" type="button" aria-label="Savatni ochish" hidden>
+    <button class="cart-bar" id="cart-bar" type="button" aria-label="Savatni ochish" data-i18n-aria="cart.open" hidden>
       <span class="cart-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h2l2.2 11.1a2 2 0 0 0 2 1.6h8.5a2 2 0 0 0 1.9-1.4L21 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg></span>
-      <span class="cart-label">Savat</span><span class="cart-count" id="cart-count">0</span>
+      <span class="cart-label" data-i18n="cart.label">Savat</span><span class="cart-count" id="cart-count">0</span>
       <span class="cart-total" id="cart-total">0 so‘m</span><span class="cart-arrow" aria-hidden="true">→</span>
     </button>
 
@@ -65,43 +70,44 @@
         <div class="sheet-grip" aria-hidden="true"></div>
 
         <div id="view-checkout">
-          <header class="sheet-header"><div><p class="eyebrow">DEYARLI TAYYOR</p><h2 id="checkout-title">Buyurtmangiz</h2></div><button class="close-button glass-btn" id="close-checkout" type="button" aria-label="Yopish"><svg class="ico" data-icon="x" viewBox="0 0 24 24"><path/><path/></svg></button></header>
+          <header class="sheet-header"><div><p class="eyebrow" data-i18n="checkout.eyebrow">DEYARLI TAYYOR</p><h2 id="checkout-title" data-i18n="checkout.title">Buyurtmangiz</h2></div><button class="close-button glass-btn" id="close-checkout" type="button" aria-label="Yopish" data-i18n-aria="common.close"><svg class="ico" data-icon="x" viewBox="0 0 24 24"><path/><path/></svg></button></header>
           <div class="checkout-items" id="checkout-items"></div>
-          <div class="checkout-total"><span>Jami</span><strong id="checkout-total">0 so‘m</strong></div>
+          <div class="checkout-total"><span data-i18n="checkout.total">Jami</span><strong id="checkout-total">0 so‘m</strong></div>
           <form id="checkout-form" novalidate>
-            <label class="field-label" for="customer-name">Ismingiz</label>
-            <input id="customer-name" name="name" autocomplete="name" maxlength="80" placeholder="Ismingizni kiriting" required>
-            <label class="field-label" for="customer-phone">Telefon raqamingiz</label>
-            <input id="customer-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="+998 90 123 45 67" required>
-            <fieldset class="choice-field"><legend class="field-label">Buyurtmani olish</legend><div class="choice-options">
-              <label class="choice selected"><input type="radio" name="fulfillment" value="pickup" checked><span class="choice-title">O‘zim olib ketaman</span></label>
-              <label class="choice"><input type="radio" name="fulfillment" value="delivery"><span class="choice-title">Yetkazib berish</span></label>
+            <label class="field-label" for="customer-name" data-i18n="checkout.name">Ismingiz</label>
+            <input id="customer-name" name="name" autocomplete="name" maxlength="80" placeholder="Ismingizni kiriting" data-i18n-placeholder="checkout.name.placeholder" required>
+            <label class="field-label" for="customer-phone" data-i18n="checkout.phone">Telefon raqamingiz</label>
+            <input id="customer-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="+998 90 123 45 67" data-i18n-placeholder="checkout.phone.placeholder" required>
+            <fieldset class="choice-field"><legend class="field-label" data-i18n="checkout.fulfillment">Buyurtmani olish</legend><div class="choice-options">
+              <label class="choice selected"><input type="radio" name="fulfillment" value="pickup" checked><span class="choice-title" data-i18n="fulfillment.pickup">O‘zim olib ketaman</span></label>
+              <label class="choice"><input type="radio" name="fulfillment" value="delivery"><span class="choice-title" data-i18n="fulfillment.delivery">Yetkazib berish</span></label>
             </div></fieldset>
-            <div id="address-wrap" hidden><label class="field-label" for="customer-address">Yetkazib berish manzili</label><textarea id="customer-address" name="address" rows="2" maxlength="250" placeholder="Ko‘cha, uy va mo‘ljal"></textarea></div>
-            <fieldset class="choice-field"><legend class="field-label">To‘lov usuli</legend><div class="choice-options">
-              <label class="choice selected"><input type="radio" name="payment_method" value="on_receipt" checked><span class="choice-title">Qabul qilganda</span><small>Naqd yoki terminal</small></label>
-              <label class="choice" id="click-choice"><input type="radio" name="payment_method" value="click"><span class="choice-title">Click</span><small id="click-hint">Kartaga o‘tkazma</small></label>
+            <div id="address-wrap" hidden><label class="field-label" for="customer-address" data-i18n="checkout.address">Yetkazib berish manzili</label><button class="location-button" id="request-location" type="button" data-i18n="location.request">📍 Joylashuvni aniqlash</button><p class="form-hint" id="location-status" aria-live="polite" data-i18n="location.hint">Buyurtma yetkazish nuqtasini yuboring.</p><input id="location-lat" name="lat" type="hidden"><input id="location-lng" name="lng" type="hidden"><textarea id="customer-address" name="address" rows="2" maxlength="250" placeholder="Ko‘cha, uy va mo‘ljal" data-i18n-placeholder="checkout.address.placeholder" required></textarea></div>
+            <fieldset class="choice-field"><legend class="field-label" data-i18n="checkout.payment">To‘lov usuli</legend><div class="choice-options">
+              <label class="choice selected"><input type="radio" name="payment_method" value="on_receipt" checked><span class="choice-title" data-i18n="payment.receipt">Qabul qilganda</span><small data-i18n="payment.cash">Naqd yoki terminal</small></label>
+              <label class="choice" id="click-choice"><input type="radio" name="payment_method" value="click"><span class="choice-title" data-i18n="payment.click">Click</span><small id="click-hint" data-i18n="payment.click_hint">Kartaga o‘tkazma</small></label>
+              <label class="choice unavailable" id="telegram-choice" hidden><input type="radio" name="payment_method" value="telegram" disabled><span class="choice-title" data-i18n="payment.telegram">Telegram to‘lovi</span><small data-i18n="payment.provider">Provider orqali</small></label>
             </div></fieldset>
-            <label class="field-label" for="order-note">Izoh <span class="optional">ixtiyoriy</span></label>
-            <textarea id="order-note" name="note" rows="2" maxlength="300" placeholder="Masalan: shakarsiz bo‘lsin"></textarea>
-            <button class="submit-order" type="submit"><span id="submit-label">Buyurtma berish</span><span id="submit-total">0 so‘m</span></button>
-            <p class="form-hint">Buyurtma Telegram orqali yuboriladi.</p>
+            <label class="field-label" for="order-note"><span data-i18n="checkout.note">Izoh</span> <span class="optional" data-i18n="common.optional">ixtiyoriy</span></label>
+            <textarea id="order-note" name="note" rows="2" maxlength="300" placeholder="Masalan: eshik oldiga qoldiring" data-i18n-placeholder="checkout.note.placeholder"></textarea>
+            <button class="submit-order" type="submit"><span id="submit-label" data-i18n="checkout.submit">Buyurtma berish</span><span id="submit-total">0 so‘m</span></button>
+            <p class="form-hint" data-i18n="checkout.hint">Buyurtma Telegram orqali yuboriladi.</p>
           </form>
         </div>
 
         <div id="view-done" hidden>
           <div class="done-badge" aria-hidden="true"><svg class="ico" data-icon="check" viewBox="0 0 24 24"><path/><path/></svg></div>
-          <h2 class="done-title" id="done-title">Buyurtma qabul qilindi!</h2>
+          <h2 class="done-title" id="done-title" data-i18n="done.title">Buyurtma qabul qilindi!</h2>
           <p class="done-text" id="done-text"></p>
           <div class="pay-card" id="pay-card" hidden>
-            <p class="pay-label">Click kartasi</p>
+            <p class="pay-label" data-i18n="payment.card">Click kartasi</p>
             <button class="pay-number glass-btn" id="pay-number" type="button" aria-label="Karta raqamini nusxalash"></button>
             <p class="pay-holder" id="pay-holder"></p>
-            <div class="pay-row"><span>To‘lov summasi</span><strong id="pay-amount"></strong></div>
-            <div class="pay-row"><span>Izohga yozing</span><strong id="pay-ref"></strong></div>
-            <p class="pay-steps">Click ilovasida kartaga o‘tkazing. To‘lov tushgach admin tasdiqlaydi va sizga bot orqali xabar keladi.</p>
+            <div class="pay-row"><span data-i18n="payment.amount">To‘lov summasi</span><strong id="pay-amount"></strong></div>
+            <div class="pay-row"><span data-i18n="payment.reference">Izohga yozing</span><strong id="pay-ref"></strong></div>
+            <p class="pay-steps" data-i18n="payment.steps">Click ilovasida kartaga o‘tkazing. To‘lov tushgach admin tasdiqlaydi va sizga bot orqali xabar keladi.</p>
           </div>
-          <button class="submit-order" id="done-close" type="button"><span>Tayyor</span></button>
+          <button class="submit-order" id="done-close" type="button"><span data-i18n="done.button">Tayyor</span></button>
         </div>
       </section>
     </div>

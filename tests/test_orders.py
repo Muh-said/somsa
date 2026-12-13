@@ -1,8 +1,37 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, TypedDict, cast
+from unittest.mock import patch
 
 from bot.catalog import PRODUCTS
 from bot.orders import InvalidOrder, build_order
+from bot.order_store import (
+    add_courier,
+    add_saved_address,
+    claim_delivery_order,
+    create_product,
+    deactivate_product,
+    get_customer_by_telegram,
+    get_customer_order,
+    get_saved_address,
+    get_invoice_order,
+    get_products,
+    is_admin,
+    is_courier,
+    link_customer_phone,
+    list_customer_orders,
+    list_available_delivery_orders,
+    list_courier_delivery_orders,
+    list_saved_addresses,
+    mark_telegram_payment_paid,
+    record_onboarding_attempt,
+    save_order,
+    set_payment_status,
+    set_customer_name,
+    transition_order_status,
+    update_product,
+)
 
 
 class TestItem(TypedDict):
@@ -101,6 +130,168 @@ class PaymentMethodTests(unittest.TestCase):
     def test_unknown_payment_method_is_rejected(self):
         with self.assertRaises(InvalidOrder):
             build_order(self.payload("bitcoin"))
+
+
+class OrderStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = TemporaryDirectory()
+        self.database_path = Path(self.temporary_directory.name) / "orders.sqlite3"
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    def make_order(self):
+        return build_order({
+            "items": [{"id": "go-shtli", "quantity": 2}],
+            "name": "Ali",
+            "phone": "+998901234567",
+            "fulfillment": "pickup",
+            "address": "",
+            "note": "",
+        })
+
+    def test_orders_are_idempotent_and_visible_after_phone_relink(self):
+        profile = link_customer_phone(self.database_path, 101, "+998901234567")
+        set_customer_name(self.database_path, 101, "Ali")
+        order_id = save_order(
+            self.make_order(), 101, "ali", self.database_path,
+            user_id=int(profile["id"]), idempotency_key="checkout-1",
+        )
+        repeated_id = save_order(
+            self.make_order(), 101, "ali", self.database_path,
+            user_id=int(profile["id"]), idempotency_key="checkout-1",
+        )
+        self.assertEqual(order_id, repeated_id)
+        relinked = link_customer_phone(self.database_path, 202, "+998901234567")
+        self.assertEqual(relinked["id"], profile["id"])
+        self.assertEqual(relinked["name"], "Ali")
+        self.assertIsNone(get_customer_by_telegram(self.database_path, 101))
+        self.assertEqual(len(list_customer_orders(self.database_path, int(profile["id"]))), 1)
+        self.assertEqual(get_customer_order(self.database_path, int(profile["id"]), order_id)["total"], 36000)
+
+    def test_idempotency_key_cannot_be_reused_for_different_order(self):
+        profile = link_customer_phone(self.database_path, 102, "+998901234567")
+        save_order(self.make_order(), 102, "ali", self.database_path,
+                   user_id=int(profile["id"]), idempotency_key="same-key")
+        changed_order = build_order({
+            "items": [{"id": "tandir", "quantity": 1}], "name": "Ali",
+            "phone": "+998901234567", "fulfillment": "pickup", "address": "", "note": "",
+        })
+
+        with self.assertRaises(ValueError):
+            save_order(changed_order, 102, "ali", self.database_path,
+                       user_id=int(profile["id"]), idempotency_key="same-key")
+
+    def test_product_crud_uses_soft_delete_and_only_active_catalog(self):
+        product_id = create_product(self.database_path, "Special", 25000, "Fresh", "file-id", 99)
+        self.assertEqual(get_products(self.database_path)[product_id]["price"], 25000)
+        self.assertTrue(update_product(self.database_path, product_id, "price", 27000))
+        self.assertEqual(get_products(self.database_path)[product_id]["price"], 27000)
+        self.assertTrue(deactivate_product(self.database_path, product_id))
+        self.assertNotIn(product_id, get_products(self.database_path))
+        self.assertIn(product_id, get_products(self.database_path, active_only=False))
+
+    def test_onboarding_attempts_are_rate_limited(self):
+        attempts = [record_onboarding_attempt(self.database_path, 303) for _ in range(6)]
+
+        self.assertEqual(attempts, [True, True, True, True, True, False])
+
+    def test_legacy_order_phone_is_normalized_and_added_to_history(self):
+        legacy_order_id = save_order(self.make_order(), 404, "ali", self.database_path)
+
+        profile = link_customer_phone(self.database_path, 505, "+998901234567")
+        linked_order = get_customer_order(self.database_path, int(profile["id"]), legacy_order_id)
+
+        self.assertIsNotNone(linked_order)
+        self.assertEqual(linked_order["order_phone"], "+998901234567")
+
+    def test_telegram_account_can_have_separate_profiles_per_tenant(self):
+        with patch("bot.order_store.TENANT_ID", "tenant-a"):
+            link_customer_phone(self.database_path, 606, "+998901111111")
+            tenant_a_profile = get_customer_by_telegram(self.database_path, 606)
+        with patch("bot.order_store.TENANT_ID", "tenant-b"):
+            link_customer_phone(self.database_path, 606, "+998902222222")
+            tenant_b_profile = get_customer_by_telegram(self.database_path, 606)
+
+        self.assertNotEqual(tenant_a_profile["phone"], tenant_b_profile["phone"])
+
+    def test_delivery_claim_is_atomic_and_status_changes_are_one_way(self):
+        profile = link_customer_phone(self.database_path, 707, "+998907070707")
+        delivery = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998907070707", "fulfillment": "delivery",
+            "address": "Tashkent", "note": "", "lat": 41.3, "lng": 69.2,
+        })
+        order_id = save_order(delivery, 707, "ali", self.database_path, user_id=int(profile["id"]))
+        add_courier(self.database_path, "808", 900)
+        add_courier(self.database_path, "809", 900)
+        self.assertTrue(is_courier(self.database_path, 808))
+        self.assertFalse(is_courier(self.database_path, 810))
+
+        self.assertIn(order_id, [row["order_id"] for row in list_available_delivery_orders(self.database_path)])
+        self.assertTrue(claim_delivery_order(self.database_path, order_id, 808))
+        self.assertFalse(claim_delivery_order(self.database_path, order_id, 809))
+        self.assertEqual(len(list_courier_delivery_orders(self.database_path, 808)), 1)
+        self.assertEqual(transition_order_status(self.database_path, order_id, "confirmed")["status"], "confirmed")
+        self.assertEqual(transition_order_status(self.database_path, order_id, "preparing")["status"], "preparing")
+        self.assertIsNone(transition_order_status(self.database_path, order_id, "preparing"))
+
+    def test_telegram_payment_checks_owner_amount_and_charge_idempotency(self):
+        profile = link_customer_phone(self.database_path, 909, "+998909090909")
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998909090909", "fulfillment": "pickup", "address": "",
+            "note": "", "payment_method": "telegram",
+        })
+        order_id = save_order(order, 909, "ali", self.database_path, user_id=int(profile["id"]))
+
+        self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 909, 1, "UZS", "UZS", 100, "charge-1"))
+        paid = mark_telegram_payment_paid(self.database_path, order_id, 909, order.total * 100, "UZS", "UZS", 100, "charge-1")
+        self.assertEqual(paid["payment_status"], "paid")
+        self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 909, order.total * 100, "UZS", "UZS", 100, "charge-1"))
+        self.assertEqual(get_invoice_order(self.database_path, order_id, 909)["payment_status"], "paid")
+
+    def test_saved_addresses_are_tenant_and_user_scoped(self):
+        profile = link_customer_phone(self.database_path, 111, "+998901111111")
+        user_id = int(profile["id"])
+        add_saved_address(self.database_path, user_id, 41.3, 69.2, "Tashkent")
+        add_saved_address(self.database_path, user_id, 41.3, 69.2, "Tashkent")
+
+        self.assertEqual(len(list_saved_addresses(self.database_path, user_id)), 1)
+        address_id = int(list_saved_addresses(self.database_path, user_id)[0]["id"])
+        self.assertIsNotNone(get_saved_address(self.database_path, user_id, address_id))
+        self.assertIsNone(get_saved_address(self.database_path, user_id + 1, address_id))
+
+    def test_admin_role_uses_configured_user_ids(self):
+        with patch.dict("os.environ", {"ADMIN_IDS": "900, 901"}):
+            self.assertTrue(is_admin(self.database_path, 900))
+            self.assertTrue(is_admin(self.database_path, 901))
+            self.assertFalse(is_admin(self.database_path, 902))
+
+    def test_click_admin_confirmation_is_idempotent(self):
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998901234567", "fulfillment": "pickup", "address": "",
+            "note": "", "payment_method": "click",
+        })
+        order_id = save_order(order, 121, "ali", self.database_path)
+
+        confirmed = set_payment_status(self.database_path, order_id, "paid")
+
+        self.assertEqual(confirmed["payment_status"], "paid")
+        self.assertIsNone(set_payment_status(self.database_path, order_id, "paid"))
+
+    def test_cancelled_order_cannot_be_paid(self):
+        profile = link_customer_phone(self.database_path, 919, "+998909090919")
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998909090919", "fulfillment": "pickup", "address": "",
+            "note": "", "payment_method": "telegram",
+        })
+        order_id = save_order(order, 919, "ali", self.database_path, user_id=int(profile["id"]))
+        transition_order_status(self.database_path, order_id, "cancelled")
+
+        self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 919, order.total * 100, "UZS", "UZS", 100, "cancelled-charge"))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,18 @@ services:
         sync: false
       - key: ADMIN_CHAT_ID
         sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: TENANT_ID
+        value: default
+      - key: GOOGLE_GEOCODING_API_KEY
+        sync: false
+      - key: PAYMENT_PROVIDER_TOKEN
+        sync: false
+      - key: PAYMENT_CURRENCY
+        value: UZS
+      - key: PAYMENT_MINOR_UNIT
+        value: "100"
       - key: DATABASE_PATH
         value: /tmp/ur_somsa_orders.sqlite3
       - key: WEBAPP_URL

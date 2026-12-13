@@ -1,38 +1,97 @@
 import hashlib
 import hmac
+import os
 import time
 import unittest
-from typing import Any, cast
-from unittest.mock import AsyncMock
-
-from aiogram.types import WebAppInfo
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from bot.catalog import PRODUCTS
+from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
-from bot.main import InvalidInitData, validate_telegram_init_data, version_webapp_url
+from bot.main import InvalidInitData, normalize_phone, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
 from bot.orders import build_order
-from bot.telegram_shop import cart_keyboard, cart_message_text, product_menu_keyboard
+from bot.telegram_shop import (
+    cart_keyboard,
+    cart_message_text,
+    normalize_order_phone,
+    product_menu_keyboard,
+)
+from bot.telegram_payments import payment_config
+
+
+class ExternalIntegrationConfigTests(unittest.TestCase):
+    def test_telegram_payment_is_hidden_without_provider_credentials(self):
+        with patch.dict(os.environ, {"PAYMENT_PROVIDER_TOKEN": ""}):
+            self.assertIsNone(payment_config())
+
+
+class ReverseGeocodingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_google_failure_falls_back_to_nominatim(self):
+        with patch.dict(os.environ, {"GOOGLE_GEOCODING_API_KEY": "test-key"}):
+            with patch("bot.geocoding._google_reverse_geocode", new=AsyncMock(return_value=None)) as google:
+                with patch("bot.geocoding._nominatim_reverse_geocode", new=AsyncMock(return_value="Tashkent")) as nominatim:
+                    address = await reverse_geocode(41.3, 69.2)
+
+        self.assertEqual(address, "Tashkent")
+        google.assert_awaited_once()
+        nominatim.assert_awaited_once()
+
+    async def test_google_success_skips_nominatim(self):
+        with patch.dict(os.environ, {"GOOGLE_GEOCODING_API_KEY": "test-key"}):
+            with patch("bot.geocoding._google_reverse_geocode", new=AsyncMock(return_value="Tashkent")):
+                with patch("bot.geocoding._nominatim_reverse_geocode", new=AsyncMock()) as nominatim:
+                    address = await reverse_geocode(41.3, 69.2)
+
+        self.assertEqual(address, "Tashkent")
+        nominatim.assert_not_awaited()
+
+    def test_telegram_payment_config_validates_currency_and_minor_unit(self):
+        with patch.dict(os.environ, {
+            "PAYMENT_PROVIDER_TOKEN": "test-provider-token",
+            "PAYMENT_CURRENCY": "UZS",
+            "PAYMENT_MINOR_UNIT": "100",
+        }):
+            self.assertEqual(payment_config(), ("test-provider-token", "UZS", 100))
+        with patch.dict(os.environ, {
+            "PAYMENT_PROVIDER_TOKEN": "test-provider-token",
+            "PAYMENT_CURRENCY": "UZS",
+            "PAYMENT_MINOR_UNIT": "0",
+        }):
+            self.assertIsNone(payment_config())
 
 
 class TelegramShopKeyboardTests(unittest.TestCase):
+    def test_phone_normalization_requires_uzbek_number(self):
+        self.assertEqual(normalize_phone("90 123 45 67"), "+998901234567")
+        with self.assertRaises(ValueError):
+            normalize_phone("+1 202 555 0100")
+        self.assertEqual(normalize_order_phone("+1 202 555 0100"), "+12025550100")
+
     def test_webapp_url_busts_telegram_cache_and_preserves_existing_query(self):
         self.assertEqual(
             version_webapp_url("https://coffee.example.uz/?source=bot&ui=old"),
-            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-1",
+            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-2",
         )
 
-    def test_persistent_main_keyboard_has_chat_order_and_mini_app_buttons(self):
+    def test_persistent_main_keyboard_keeps_only_chat_order_button(self):
         keyboard = main_menu_keyboard("https://coffee.example.uz")
-        buttons = keyboard.keyboard[0]
+        buttons = [button for row in keyboard.keyboard for button in row]
 
         self.assertTrue(keyboard.is_persistent)
-        self.assertEqual(buttons[0].text, "🛒 Botda buyurtma")
-        self.assertEqual(buttons[1].text, "Mini App")
         self.assertEqual(
-            cast(WebAppInfo, buttons[1].web_app).url,
-            "https://coffee.example.uz",
+            [button.text for button in buttons],
+            ["🛒 Botda buyurtma", "📦 Buyurtmalarim"],
         )
+        self.assertNotIn("Mini App", [button.text for button in buttons])
+
+    def test_admin_keyboard_exposes_product_management_only_for_admin(self):
+        customer = main_menu_keyboard("", is_admin=False)
+        admin = main_menu_keyboard("", is_admin=True)
+
+        self.assertNotIn("⚙️ Mahsulotlar", [button.text for row in customer.keyboard for button in row])
+        self.assertIn("⚙️ Mahsulotlar", [button.text for row in admin.keyboard for button in row])
 
     def test_main_keyboard_keeps_chat_order_when_webapp_is_not_configured(self):
         keyboard = main_menu_keyboard("")
@@ -51,6 +110,18 @@ class TelegramShopKeyboardTests(unittest.TestCase):
             {f"shop:add:{product_id}" for product_id in PRODUCTS},
         )
         self.assertIn("shop:cart", callback_data)
+
+    def test_product_menu_is_paginated_for_large_catalogs(self):
+        products = {f"product-{index}": {"name": f"Product {index}", "price": 1000} for index in range(12)}
+
+        first_page = product_menu_keyboard({}, products)
+        second_page = product_menu_keyboard({}, products, page=1)
+        first_callbacks = [button.callback_data for row in first_page.inline_keyboard for button in row]
+        second_callbacks = [button.callback_data for row in second_page.inline_keyboard for button in row]
+
+        self.assertIn("shop:products:page:1", first_callbacks)
+        self.assertIn("shop:products:page:0", second_callbacks)
+        self.assertEqual(sum(data.startswith("shop:add:") for data in first_callbacks if data), 10)
 
     def test_cart_summary_uses_catalog_prices(self):
         summary = cart_message_text({"go-shtli": 2})

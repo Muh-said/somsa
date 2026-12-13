@@ -20,6 +20,13 @@ const form = $("#checkout-form");
 const cart = loadCart();
 let toastTimer;
 let clickEnabled = false;
+let telegramPaymentEnabled = false;
+let checkoutIdempotencyKey = null;
+let checkoutFingerprint = "";
+try {
+  checkoutIdempotencyKey = sessionStorage.getItem("somsa-checkout-key");
+  checkoutFingerprint = sessionStorage.getItem("somsa-checkout-fingerprint") || "";
+} catch { /* storage may be unavailable */ }
 
 /* ---------- Icon morphing: every icon is two strokes, so one melts into another ---------- */
 const ICONS = {
@@ -29,6 +36,19 @@ const ICONS = {
   x:     [[6, 6, 18, 18], [18, 6, 6, 18]],
 };
 const MORPH_MS = 90;
+
+function idempotencyKeyFor(payload) {
+  const fingerprint = JSON.stringify(payload);
+  if (!checkoutIdempotencyKey || checkoutFingerprint !== fingerprint) {
+    checkoutIdempotencyKey = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    checkoutFingerprint = fingerprint;
+    try {
+      sessionStorage.setItem("somsa-checkout-key", checkoutIdempotencyKey);
+      sessionStorage.setItem("somsa-checkout-fingerprint", checkoutFingerprint);
+    } catch { /* storage may be unavailable */ }
+  }
+  return checkoutIdempotencyKey;
+}
 
 function drawIcon(svg, coords) {
   svg.querySelectorAll("path").forEach((path, i) => {
@@ -260,9 +280,24 @@ form.addEventListener("change", (event) => {
     $("#customer-address").required = delivery;
   }
   if (input.name === "payment_method") {
-    $("#submit-label").textContent = input.value === "click" ? "Buyurtma berish va Click" : "Buyurtma berish";
+    $("#submit-label").textContent = input.value === "click" ? "Buyurtma berish va Click" : input.value === "telegram" ? "Telegram orqali to‘lash" : "Buyurtma berish";
   }
   haptic("light");
+});
+
+$("#request-location").addEventListener("click", () => {
+  const status = $("#location-status");
+  if (!navigator.geolocation) { status.textContent = "Bu qurilmada joylashuv aniqlanmaydi."; return; }
+  status.textContent = "Joylashuv aniqlanmoqda...";
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      $("#location-lat").value = String(coords.latitude);
+      $("#location-lng").value = String(coords.longitude);
+      status.textContent = "Yetkazish nuqtasi saqlandi.";
+    },
+    () => { status.textContent = "Joylashuv olinmadi. Ruxsatni tekshirib qayta urinib ko‘ring."; },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  );
 });
 
 form.addEventListener("input", (event) => event.target.classList.remove("invalid"));
@@ -270,12 +305,17 @@ form.addEventListener("input", (event) => event.target.classList.remove("invalid
 async function loadConfig() {
   try {
     const response = await fetch("/api/config", { cache: "no-store" });
-    clickEnabled = Boolean((await response.json()).click_enabled);
+    const config = await response.json();
+    clickEnabled = Boolean(config.click_enabled);
+    telegramPaymentEnabled = Boolean(config.telegram_payment_enabled);
   } catch { clickEnabled = false; }
   const choice = $("#click-choice");
   choice.classList.toggle("unavailable", !clickEnabled);
   $("input", choice).disabled = !clickEnabled;
   if (!clickEnabled) $("#click-hint").textContent = "Tez orada";
+  const telegramChoice = $("#telegram-choice");
+  telegramChoice.hidden = !telegramPaymentEnabled;
+  $("input", telegramChoice).disabled = !telegramPaymentEnabled;
 }
 
 function validate() {
@@ -301,8 +341,15 @@ form.addEventListener("submit", async (event) => {
     fulfillment: data.get("fulfillment"),
     payment_method: data.get("payment_method"),
     address: data.get("address").trim(),
+    lat: data.get("lat") ? Number(data.get("lat")) : null,
+    lng: data.get("lng") ? Number(data.get("lng")) : null,
     note: data.get("note").trim(),
   };
+  payload.idempotency_key = idempotencyKeyFor(payload);
+  if (payload.fulfillment === "delivery" && (payload.lat === null || payload.lng === null)) {
+    showToast("Yetkazish uchun avval joylashuvingizni yuboring.");
+    return;
+  }
   if (!tg?.initData) { showToast("Buyurtma berish uchun ilovani Telegram ichida oching."); return; }
   const submit = $(".submit-order", form);
   submit.disabled = true;
@@ -316,6 +363,12 @@ form.addEventListener("submit", async (event) => {
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.ok) throw new Error(result.error || "Buyurtmani yuborib bo‘lmadi.");
     Object.keys(cart).forEach((id) => { delete cart[id]; renderControl(id); });
+    checkoutIdempotencyKey = null;
+    checkoutFingerprint = "";
+    try {
+      sessionStorage.removeItem("somsa-checkout-key");
+      sessionStorage.removeItem("somsa-checkout-fingerprint");
+    } catch { /* storage may be unavailable */ }
     saveCart();
     showDone(result);
     renderCart();
@@ -331,10 +384,13 @@ form.addEventListener("submit", async (event) => {
 
 function showDone(result) {
   const click = result.payment?.method === "click";
+  const telegramPayment = result.payment?.method === "telegram";
   $("#done-title").textContent = click ? "Endi to‘lovni bajaring" : "Buyurtma qabul qilindi!";
   $("#done-text").textContent = click
     ? `Buyurtma #${result.order_id} saqlandi. Quyidagi Click kartasiga to‘lang.`
-    : `Raqami: #${result.order_id}. Jami: ${money(result.total)}. Tez orada siz bilan bog‘lanamiz.`;
+    : telegramPayment
+      ? `Raqami: #${result.order_id}. ${result.payment.invoice_sent ? "Telegram to‘lov oynasi yuborildi." : "Invoice yuborilmadi, admin bilan bog‘laning."}`
+      : `Raqami: #${result.order_id}. Jami: ${money(result.total)}. Tez orada siz bilan bog‘lanamiz.`;
   const card = $("#pay-card");
   card.hidden = !click;
   if (click) {

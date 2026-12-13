@@ -1,19 +1,19 @@
-from urllib.parse import urlparse
-
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
 
-def main_menu_keyboard(webapp_url: str) -> ReplyKeyboardMarkup:
-    buttons = [KeyboardButton(text="🛒 Botda buyurtma")]
-    if webapp_url and urlparse(webapp_url).scheme == "https":
-        buttons.append(
-            KeyboardButton(
-                text="Mini App",
-                web_app=WebAppInfo(url=webapp_url),
-            )
-        )
+def main_menu_keyboard(
+    webapp_url: str, *, is_admin: bool = False, is_courier: bool = False
+) -> ReplyKeyboardMarkup:
+    rows = [
+        [KeyboardButton(text="🛒 Botda buyurtma")],
+        [KeyboardButton(text="📦 Buyurtmalarim")],
+    ]
+    if is_admin:
+        rows.append([KeyboardButton(text="⚙️ Mahsulotlar")])
+    if is_courier:
+        rows.append([KeyboardButton(text="🚚 Kuryer menyusi")])
     return ReplyKeyboardMarkup(
-        keyboard=[buttons],
+        keyboard=rows,
         resize_keyboard=True,
         is_persistent=True,
     )

@@ -18,18 +18,39 @@ from aiogram.types import (
     WebAppInfo,
 )
 from aiohttp import web
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from dotenv import load_dotenv
-
-from bot.keyboards import main_menu_keyboard
-from bot.google_sheets import retry_pending_order_reports, sync_order_reports
-from bot.notifications import notify_admin
-from bot.orders import InvalidOrder, build_order
-from bot.order_store import save_order
-from bot.payments import click_card, router as payments_router
-from bot.telegram_shop import router as shop_router
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
+
+from bot.keyboards import main_menu_keyboard
+from bot.customer_features import router as customer_features_router
+from bot.google_sheets import retry_pending_order_reports, sync_order_reports
+from bot.notifications import notify_admin
+from bot.orders import InvalidOrder, build_order
+from bot.order_store import (
+    add_saved_address,
+    get_customer_by_telegram,
+    get_products,
+    is_admin,
+    is_courier,
+    link_customer_phone,
+    record_onboarding_attempt,
+    save_order,
+    set_customer_name,
+)
+from bot.payments import click_card, router as payments_router
+from bot.telegram_shop import router as shop_router
+from bot.operations import router as operations_router
+from bot.telegram_payments import (
+    payment_config,
+    router as telegram_payments_router,
+    send_order_invoice,
+)
+
 logger = logging.getLogger("ur_somsa_bot")
 router = Router()
 
@@ -53,11 +74,25 @@ def version_webapp_url(url: str) -> str:
         for key, value in parse_qsl(parsed_url.query, keep_blank_values=True)
         if key != "ui"
     ]
-    query.append(("ui", "ur-somsa-ui-1"))
+    query.append(("ui", "ur-somsa-ui-2"))
     return urlunsplit(parsed_url._replace(query=urlencode(query)))
 
 
 WEBAPP_URL = version_webapp_url(WEBAPP_BASE_URL)
+
+
+class RegistrationState(StatesGroup):
+    contact = State()
+    name = State()
+
+
+def normalize_phone(phone: str) -> str:
+    digits = "".join(character for character in phone if character.isdigit())
+    if len(digits) == 9:
+        digits = "998" + digits
+    if len(digits) != 12 or not digits.startswith("998"):
+        raise ValueError("Telefon raqam +998XXXXXXXXX formatida bo'lishi kerak.")
+    return "+" + digits
 
 
 class InvalidInitData(ValueError):
@@ -108,10 +143,101 @@ def validate_telegram_init_data(init_data: str) -> dict[str, Any]:
 
 
 @router.message(CommandStart())
-async def show_menu(message: Message) -> None:
+async def show_menu(message: Message, state: FSMContext, database_path: Path) -> None:
+    customer = message.from_user
+    if customer is None:
+        return
+    courier = is_courier(database_path, customer.id)
+    admin = is_admin(database_path, customer.id)
+    if courier:
+        await state.clear()
+        await message.answer(
+            "Xush kelibsiz, kuryer!",
+            reply_markup=main_menu_keyboard(WEBAPP_URL, is_admin=admin, is_courier=True),
+        )
+        return
+    profile = get_customer_by_telegram(database_path, customer.id)
+    if profile is None:
+        await state.set_state(RegistrationState.contact)
+        await message.answer(
+            "Ro'yxatdan o'tish uchun telefon raqamingizni ulashing.",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="📱 Raqamni ulashish", request_contact=True)]],
+                resize_keyboard=True,
+                one_time_keyboard=True,
+            ),
+        )
+        return
+    if not profile["name"]:
+        await state.set_state(RegistrationState.name)
+        await message.answer("Ismingizni yuboring (1-100 belgi).")
+        return
+    await state.clear()
     await message.answer(
-        "Xush kelibsiz! Buyurtma uchun quyidagi tugmalardan foydalaning.",
-        reply_markup=main_menu_keyboard(WEBAPP_URL),
+        f"Xush kelibsiz, {profile['name']}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
+        reply_markup=main_menu_keyboard(WEBAPP_URL, is_admin=admin, is_courier=courier),
+    )
+
+
+@router.message(RegistrationState.contact)
+async def receive_registration_contact(
+    message: Message, state: FSMContext, database_path: Path
+) -> None:
+    customer = message.from_user
+    contact = message.contact
+    if customer is None:
+        return
+    if not record_onboarding_attempt(database_path, customer.id):
+        await message.answer("Urinishlar limiti tugadi. 10 daqiqadan keyin qayta urinib ko'ring.")
+        return
+    if (
+        contact is None
+        or contact.user_id != customer.id
+        or message.forward_origin is not None
+    ):
+        await message.answer("Faqat o'zingizning raqamingizni tugma orqali ulashing.")
+        return
+    try:
+        phone = normalize_phone(contact.phone_number)
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    profile = link_customer_phone(database_path, customer.id, phone)
+    if profile["name"]:
+        await state.clear()
+        await message.answer(
+            f"Xush kelibsiz, {profile['name']}!",
+            reply_markup=main_menu_keyboard(
+                WEBAPP_URL,
+                is_admin=is_admin(database_path, customer.id),
+                is_courier=is_courier(database_path, customer.id),
+            ),
+        )
+    else:
+        await state.set_state(RegistrationState.name)
+        await message.answer("Ismingizni yuboring (1-100 belgi).")
+
+
+@router.message(RegistrationState.name, F.text)
+async def receive_registration_name(
+    message: Message, state: FSMContext, database_path: Path
+) -> None:
+    customer = message.from_user
+    name = (message.text or "").strip()
+    if customer is None:
+        return
+    if not name or len(name) > 100:
+        await message.answer("Ism 1 dan 100 belgigacha bo'lishi kerak. Qayta kiriting.")
+        return
+    set_customer_name(database_path, customer.id, name)
+    await state.clear()
+    await message.answer(
+        f"Xush kelibsiz, {name}! Buyurtma uchun quyidagi tugmalardan foydalaning.",
+        reply_markup=main_menu_keyboard(
+            WEBAPP_URL,
+            is_admin=is_admin(database_path, customer.id),
+            is_courier=is_courier(database_path, customer.id),
+        ),
     )
 
 
@@ -127,7 +253,7 @@ async def save_and_notify_order(
     bot: Bot,
     payload: dict[str, Any],
     telegram_user: dict[str, Any],
-) -> tuple[str, int, bool, str]:
+) -> tuple[str, int, bool, str, bool]:
     telegram_id = telegram_user.get("id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise InvalidInitData("Telegram foydalanuvchisi aniqlanmadi.")
@@ -141,20 +267,50 @@ async def save_and_notify_order(
     username = telegram_user.get("username", "")
     if not isinstance(username, str):
         username = ""
-    order = build_order(payload, telegram_name=telegram_name)
+    profile = get_customer_by_telegram(DATABASE_PATH, telegram_id)
+    if profile is None or not profile["name"]:
+        raise InvalidOrder("Buyurtma berish uchun avval botda /start orqali ro'yxatdan o'ting.")
+    payload = dict(payload)
+    payload["name"] = profile["name"]
+    payload["phone"] = profile["phone"]
+    order = build_order(payload, telegram_name=telegram_name, products=get_products(DATABASE_PATH))
+    raw_idempotency_key = payload.get("idempotency_key")
+    idempotency_key = (
+        f"{profile['id']}:{raw_idempotency_key}"
+        if isinstance(raw_idempotency_key, str) and 1 <= len(raw_idempotency_key) <= 100
+        else None
+    )
     if order.payment_method == "click" and click_card() is None:
         raise InvalidOrder("Click orqali to'lov hozircha ulanmagan.")
+    if order.payment_method == "telegram" and payment_config() is None:
+        raise InvalidOrder("Telegram to'lovi hozircha sozlanmagan.")
+    if order.fulfillment == "delivery" and (order.lat is None or order.lng is None):
+        raise InvalidOrder("Yetkazib berish uchun xaritada joylashuvingizni yuboring.")
     order_id = save_order(
         order,
         telegram_id,
         username,
         DATABASE_PATH,
+        user_id=cast(int, profile["id"]),
+        idempotency_key=idempotency_key,
     )
     await sync_order_reports(DATABASE_PATH)
     admin_notified = await notify_admin(
         bot, ADMIN_CHAT_ID, order_id, order, telegram_id
     )
-    return order_id, order.total, admin_notified, order.payment_method
+    if order.lat is not None and order.lng is not None:
+        add_saved_address(
+            DATABASE_PATH, cast(int, profile["id"]), order.lat, order.lng, order.address
+        )
+    invoice_sent = False
+    if order.payment_method == "telegram":
+        try:
+            invoice_sent = await send_order_invoice(
+                bot, DATABASE_PATH, order_id, telegram_id, order.total
+            )
+        except Exception:
+            logger.exception("Telegram invoice yuborilmadi (#%s)", order_id)
+    return order_id, order.total, admin_notified, order.payment_method, invoice_sent
 
 
 @router.message(F.web_app_data)
@@ -168,7 +324,24 @@ async def receive_order(message: Message, bot: Bot) -> None:
         if len(raw_data) > 4096:
             raise InvalidOrder("Buyurtma ma'lumotlari juda katta.")
         payload = json.loads(raw_data)
-        order = build_order(payload, telegram_name=customer.full_name)
+        profile = get_customer_by_telegram(DATABASE_PATH, customer.id)
+        if profile is None or not profile["name"]:
+            raise InvalidOrder("Buyurtma berish uchun avval botda /start orqali ro'yxatdan o'ting.")
+        payload["name"] = profile["name"]
+        payload["phone"] = profile["phone"]
+        raw_idempotency_key = payload.get("idempotency_key")
+        idempotency_key = (
+            f"{profile['id']}:{raw_idempotency_key}"
+            if isinstance(raw_idempotency_key, str) and 1 <= len(raw_idempotency_key) <= 100
+            else None
+        )
+        order = build_order(payload, telegram_name=customer.full_name, products=get_products(DATABASE_PATH))
+        if order.fulfillment == "delivery" and (order.lat is None or order.lng is None):
+            raise InvalidOrder("Yetkazib berish uchun xaritada joylashuvingizni yuboring.")
+        if order.payment_method == "click" and click_card() is None:
+            raise InvalidOrder("Click orqali to'lov hozircha ulanmagan.")
+        if order.payment_method == "telegram" and payment_config() is None:
+            raise InvalidOrder("Telegram to'lovi hozircha sozlanmagan.")
     except (json.JSONDecodeError, InvalidOrder) as exc:
         await message.answer(str(exc) or "Buyurtmani tekshirib qayta yuboring.")
         return
@@ -177,11 +350,20 @@ async def receive_order(message: Message, bot: Bot) -> None:
         customer.id,
         customer.username or "",
         DATABASE_PATH,
+        user_id=cast(int, profile["id"]),
+        idempotency_key=idempotency_key,
     )
+    if order.lat is not None and order.lng is not None:
+        add_saved_address(DATABASE_PATH, cast(int, profile["id"]), order.lat, order.lng, order.address)
     await sync_order_reports(DATABASE_PATH)
     admin_notified = await notify_admin(
         bot, ADMIN_CHAT_ID, order_id, order, customer.id
     )
+    if order.payment_method == "telegram":
+        try:
+            await send_order_invoice(bot, DATABASE_PATH, order_id, customer.id, order.total)
+        except Exception:
+            logger.exception("Telegram invoice yuborilmadi (#%s)", order_id)
 
     if admin_notified:
         response = (
@@ -209,7 +391,12 @@ async def index(request: web.Request) -> web.FileResponse:
 
 
 async def api_config(request: web.Request) -> web.Response:
-    return web.json_response({"click_enabled": click_card() is not None})
+    config = payment_config()
+    return web.json_response({
+        "click_enabled": click_card() is not None,
+        "telegram_payment_enabled": config is not None,
+        "currency": config[1] if config else "UZS",
+    })
 
 
 async def api_create_order(request: web.Request) -> web.Response:
@@ -221,14 +408,12 @@ async def api_create_order(request: web.Request) -> web.Response:
         payload = cast(dict[str, Any], raw_payload)
         init_data = request.headers.get("X-Telegram-Init-Data", "")
         telegram_user = validate_telegram_init_data(init_data)
-        order_id, total, admin_status, payment_method = await save_and_notify_order(
+        order_id, total, admin_status, payment_method, invoice_sent = await save_and_notify_order(
             bot, payload, telegram_user
         )
-        payment = (
-            {"method": "click", **(click_card() or {})}
-            if payment_method == "click"
-            else {"method": "on_receipt"}
-        )
+        payment: dict[str, object] = {"method": payment_method, "invoice_sent": invoice_sent}
+        if payment_method == "click":
+            payment.update(click_card() or {})
         return web.json_response(
             {
                 "ok": True,
@@ -275,7 +460,10 @@ async def main() -> None:
         admin_chat_id=ADMIN_CHAT_ID,
         webapp_url=WEBAPP_URL,
     )
-    dispatcher.include_routers(router, payments_router, shop_router)
+    dispatcher.include_routers(
+        router, payments_router, shop_router, customer_features_router,
+        operations_router, telegram_payments_router,
+    )
 
     app = web.Application()
     app["bot"] = bot
