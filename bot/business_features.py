@@ -27,7 +27,7 @@ from bot.orders import format_price
 from bot.telegram_shop import cart_keyboard, cart_message_text, set_cart
 
 router = Router()
-logger = logging.getLogger("ur_somsa_bot.business_features")
+logger = logging.getLogger("coffee_bot.business_features")
 
 
 class BroadcastState(StatesGroup):

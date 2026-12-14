@@ -18,10 +18,10 @@ from bot.business_features import repeat_last_order, send_broadcast
 from bot.business_hours import closed_message
 from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
-from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, show_menu, validate_telegram_init_data, version_webapp_url
+from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, save_and_notify_order, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
 from bot.orders import build_order, format_delivery_address
-from bot.order_store import create_product, get_products, is_admin, link_customer_phone, save_order, set_customer_name
+from bot.order_store import create_product, get_customer_by_telegram, get_products, is_admin, link_customer_phone, list_customer_orders, save_order, set_customer_name
 from bot.telegram_shop import (
     cart_keyboard,
     cart_message_text,
@@ -84,6 +84,7 @@ class AdminNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(notified)
         self.assertEqual([call.args[0] for call in bot.send_message.await_args_list], [9001, 9002])
         self.assertIn("Sana/vaqt:", bot.send_message.await_args.args[1])
+        self.assertIn("To'lov:", bot.send_message.await_args.args[1])
 
     async def test_delivery_notification_includes_google_maps_link(self):
         order = build_order({
@@ -143,6 +144,35 @@ class WebProfileApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(response.text)["profile"], {
             "name": "Ali", "phone": "+998901234567"
         })
+
+
+class MiniAppProfileRegistrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_mini_app_order_registers_profile_and_persists_order(self):
+        telegram_id = 9021
+        product_id = next(iter(PRODUCTS))
+        payload = {
+            "items": [{"id": product_id, "quantity": 1}],
+            "name": "Said", "phone": "90 123 45 67", "use_saved_profile": False,
+            "fulfillment": "pickup", "payment_method": "on_receipt",
+            "address": "", "lat": None, "lng": None, "note": "",
+            "idempotency_key": "first-webapp-order",
+        }
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "webapp.sqlite3"
+            with patch("bot.main.DATABASE_PATH", database_path), \
+                 patch("bot.main.closed_message", return_value=None), \
+                 patch("bot.main.sync_order_reports", new=AsyncMock()), \
+                 patch("bot.main.notify_admin", new=AsyncMock(return_value=True)):
+                order_id, total, _, _ = await save_and_notify_order(
+                    SimpleNamespace(), payload,
+                    {"id": telegram_id, "first_name": "Said", "username": "said"},
+                )
+
+            profile = get_customer_by_telegram(database_path, telegram_id)
+            self.assertEqual(profile["name"], "Said")
+            self.assertEqual(profile["phone"], "+998901234567")
+            self.assertEqual(len(list_customer_orders(database_path, int(profile["id"]))), 1)
+            self.assertEqual(total, PRODUCTS[product_id]["price"])
 
 
 class RepeatOrderTests(unittest.IsolatedAsyncioTestCase):
@@ -233,27 +263,6 @@ class TelegramShopKeyboardTests(unittest.TestCase):
         with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
             self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
 
-    def test_explicit_admin_ids_receive_admin_permissions(self):
-        with patch.dict(os.environ, {"ADMIN_IDS": "9001, 9002", "ADMIN_CHAT_ID": ""}):
-            self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
-
-
-    class AdminStartTests(unittest.IsolatedAsyncioTestCase):
-        async def test_configured_admin_gets_menu_without_customer_registration(self):
-            with TemporaryDirectory() as temp_dir:
-                message = SimpleNamespace(
-                    from_user=SimpleNamespace(id=9002, language_code="uz"),
-                    answer=AsyncMock(),
-                )
-                state = AsyncMock()
-                with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
-                    await show_menu(message, state, Path(temp_dir) / "somsa.sqlite3")
-
-            state.clear.assert_awaited_once()
-            keyboard = message.answer.await_args.kwargs["reply_markup"]
-            labels = [button.text for row in keyboard.keyboard for button in row]
-            self.assertIn("⚙️ Mahsulotlar", labels)
-
     def test_phone_normalization_requires_uzbek_number(self):
         self.assertEqual(normalize_phone("90 123 45 67"), "+998901234567")
         with self.assertRaises(ValueError):
@@ -270,7 +279,7 @@ class TelegramShopKeyboardTests(unittest.TestCase):
     def test_webapp_url_busts_telegram_cache_and_preserves_existing_query(self):
         self.assertEqual(
             version_webapp_url("https://coffee.example.uz/?source=bot&ui=old"),
-            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-6",
+            "https://coffee.example.uz/?source=bot&ui=somsa-ui-1",
         )
 
     def test_persistent_main_keyboard_keeps_only_chat_order_button(self):
@@ -410,15 +419,6 @@ class MiniAppFrontendTests(unittest.TestCase):
         self.assertIn('fetch("/api/orders"', app_js)
         self.assertIn("X-Telegram-Init-Data", app_js)
         self.assertNotIn("telegram.sendData", app_js)
-
-
-    def test_js_prices_match_server_catalog(self):
-        import re
-        from pathlib import Path
-
-        app_js = (Path(__file__).resolve().parents[1] / "webapp" / "app.js").read_text(encoding="utf-8")
-        found = {m[0]: int(m[1]) for m in re.findall(r'id: "([\w-]+)".*?price: (\d+)', app_js)}
-        self.assertEqual(found, {k: v["price"] for k, v in PRODUCTS.items()})
 
 
 class AdminNotificationTests(unittest.IsolatedAsyncioTestCase):

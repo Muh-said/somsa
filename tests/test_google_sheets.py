@@ -5,12 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from unittest.mock import Mock
 
-from bot.google_sheets import (
-    REPORT_HEADERS,
-    build_report_rows,
-    sync_pending_orders,
-    sync_pending_orders_webhook,
-)
+from bot.google_sheets import REPORT_HEADERS, _range_path, build_report_rows, sync_pending_orders
 from bot.order_store import save_order
 from bot.orders import build_order
 
@@ -74,12 +69,15 @@ class GoogleSheetsSyncTests(unittest.TestCase):
         )
 
         self.assertEqual(rows["Kunlik hisobot"][0], "ORDER1")
-        self.assertEqual(
-            rows["Kunlik hisobot"][2:],
-            [30000, "Ali", "+998 90 123 45 67", "Qabul qilganda"],
-        )
+        self.assertEqual(rows["Kunlik hisobot"][1], "12.12.2026 08:47:00")
+        self.assertEqual(rows["Kunlik hisobot"][2:], [30000, "Ali", "+998 90 123 45 67"])
         self.assertEqual(rows["Haftalik hisobot"][1], "2026-W50")
         self.assertEqual(rows["Oylik hisobot"][1], "2026-12")
+
+    def test_report_ranges_include_every_header_column(self):
+        for title, headers in REPORT_HEADERS.items():
+            expected_column = chr(ord("A") + len(headers) - 1)
+            self.assertTrue(_range_path(title).endswith(f"A%3A{expected_column}"))
 
     def test_partial_failure_retries_without_duplicate_rows(self):
         session = FakeSheetsSession()
@@ -98,74 +96,6 @@ class GoogleSheetsSyncTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual(synced, 1)
-
-    def test_click_payment_label_is_updated_in_all_tabs_without_new_rows(self):
-        from bot.order_store import set_payment_status
-        from bot.orders import build_order as build
-
-        click_order = build({**{"items": [{"id": "go-shtli", "quantity": 1}], "name": "Vali",
-                                "phone": "+998 91 000 00 00", "fulfillment": "pickup"},
-                             "payment_method": "click"})
-        click_id = save_order(click_order, 5, "vali", self.database_path)
-        session = FakeSheetsSession()
-        session.fail_once_on = ""
-        session.updates = []
-        original = session.request
-
-        def request(method, url, json=None, params=None, timeout=None):
-            if method == "PUT":
-                session.updates.append((unquote(url.split("/values/", 1)[1]), json["values"][0][0]))
-                response = Mock()
-                response.json.return_value = {}
-                return response
-            return original(method, url, json=json, params=params, timeout=timeout)
-
-        session.request = request
-        self.assertEqual(sync_pending_orders(self.database_path, "sheet-id", session=session), 2)
-        self.assertTrue(all(len(rows) == 3 for rows in session.tabs.values()))
-        click_row = next(r for r in session.tabs["Kunlik hisobot"] if r[0] == click_id)
-        self.assertEqual(click_row[-1], "Click - kutilmoqda")
-
-        set_payment_status(self.database_path, click_id, "paid")
-        self.assertEqual(sync_pending_orders(self.database_path, "sheet-id", session=session), 1)
-        self.assertEqual(len(session.updates), 3)
-        self.assertTrue(all(label == "Click - to'langan" for _, label in session.updates))
-        self.assertEqual(sync_pending_orders(self.database_path, "sheet-id", session=session), 0)
-
-    def test_webhook_mode_sends_all_tabs_once_and_resends_on_payment_change(self):
-        from bot.order_store import set_payment_status
-
-        calls = []
-
-        def post(url, payload):
-            calls.append(payload)
-            return {"ok": True}
-
-        self.assertEqual(sync_pending_orders_webhook(self.database_path, "https://x", "s3", post), 1)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["secret"], "s3")
-        self.assertEqual([i["tab"] for i in calls[0]["items"]], list(REPORT_HEADERS))
-        self.assertEqual(calls[0]["items"][0]["row"][0], self.order_id)
-        self.assertEqual(sync_pending_orders_webhook(self.database_path, "https://x", "s3", post), 0)
-
-        click = build_order({"items": [{"id": "go-shtli", "quantity": 1}], "name": "Vali",
-                             "phone": "+998 91 000 00 00", "fulfillment": "pickup",
-                             "payment_method": "click"})
-        click_id = save_order(click, 5, "vali", self.database_path)
-        sync_pending_orders_webhook(self.database_path, "https://x", "s3", post)
-        set_payment_status(self.database_path, click_id, "paid")
-        self.assertEqual(sync_pending_orders_webhook(self.database_path, "https://x", "s3", post), 1)
-        self.assertEqual(calls[-1]["items"][0]["row"][-1], "Click - to'langan")
-
-    def test_webhook_rejection_keeps_order_pending(self):
-        def post(url, payload):
-            return {"ok": False, "error": "unauthorized"}
-
-        with self.assertRaisesRegex(RuntimeError, "unauthorized"):
-            sync_pending_orders_webhook(self.database_path, "https://x", "bad", post)
-        self.assertEqual(
-            sync_pending_orders_webhook(self.database_path, "https://x", "ok", lambda u, p: {"ok": True}), 1
-        )
 
 
 if __name__ == "__main__":

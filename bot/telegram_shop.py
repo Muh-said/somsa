@@ -24,8 +24,8 @@ from bot.google_sheets import sync_order_reports
 from bot.keyboards import main_menu_keyboard
 from bot.notifications import notify_admin
 from bot.order_store import (
-    add_saved_address,
     get_customer_by_telegram,
+    add_saved_address,
     get_saved_address,
     get_products,
     is_admin,
@@ -36,7 +36,6 @@ from bot.order_store import (
 )
 from bot.orders import InvalidOrder, build_order, format_delivery_address, format_price
 from bot.geocoding import reverse_geocode
-from bot.payments import click_card
 from bot.telegram_payments import payment_config, send_order_invoice
 
 router = Router()
@@ -81,9 +80,8 @@ async def open_product_menu(message: Message, database_path: Path) -> None:
     cart = {key: value for key, value in _carts.get(customer.id, {}).items() if key in products}
     _carts[customer.id] = cart
     await message.answer(
-        "🥟 <b>Выберите самсу</b>\nЦены указаны в сумах." if language == "ru" else "🥟 <b>Somsani tanlang</b>\nNarxlar so'mda. Tanlaganlaringiz savatga qo'shiladi.",
+        "🥟 Выберите самсу. Цены указаны в сумах." if language == "ru" else "🥟 Somsani tanlang. Narxlar so'mda. Tanlaganlaringiz savatga qo'shiladi.",
         reply_markup=product_menu_keyboard(cart, products, language=language),
-        parse_mode="HTML",
     )
 
 
@@ -492,9 +490,8 @@ async def receive_customer_location(message: Message, state: FSMContext) -> None
 
 
 @router.message(CheckoutState.address)
-async def require_location(message: Message, state: FSMContext) -> None:
-    data = await state.get_data()
-    await message.answer("Нажмите 📍 Отправить геопозицию, чтобы указать адрес." if data.get("language") == "ru" else "Manzilni olish uchun 📍 Joylashuvni yuborish tugmasini bosing.")
+async def require_location(message: Message) -> None:
+    await message.answer("Нажмите 📍 Отправить геопозицию, чтобы указать адрес." if (message.from_user and message.from_user.language_code == "ru") else "Manzilni olish uchun 📍 Joylashuvni yuborish tugmasini bosing.")
 
 
 @router.message(CheckoutState.address_text, F.text)
@@ -534,17 +531,12 @@ async def ask_for_house_number(message: Message, state: FSMContext) -> None:
 @router.message(CheckoutState.house_number, F.text)
 async def receive_house_number(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
-    russian = data.get("language") == "ru"
-    if message.text is None:
-        return
     try:
-        format_delivery_address(str(data.get("address", "")), message.text)
+        format_delivery_address(str(data.get("address", "")), message.text or "")
     except ValueError as exc:
-        await message.answer(
-            "Проверьте адрес и номер дома." if russian else str(exc)
-        )
+        await message.answer(str(exc))
         return
-    await state.update_data(house_number=message.text.strip())
+    await state.update_data(house_number=(message.text or "").strip())
     await ask_for_order_note(message, state)
 
 
@@ -582,23 +574,18 @@ async def finish_checkout(
     data = await state.get_data()
     russian = data.get("language") == "ru"
     rows = [[InlineKeyboardButton(text="При получении" if russian else "Qabul qilganda", callback_data="shop:payment:on_receipt")]]
-    if click_card() is not None:
-        rows.append([InlineKeyboardButton(text="На карту Click" if russian else "Click kartaga", callback_data="shop:payment:click")])
     if payment_config() is not None:
-        rows.append([InlineKeyboardButton(text="Оплатить через Telegram" if russian else "Telegram orqali to'lash", callback_data="shop:payment:telegram")])
+        rows.append([InlineKeyboardButton(text="Onlayn to'lov", callback_data="shop:payment:telegram")])
     await message.answer("Выберите способ оплаты:" if russian else "To'lov usulini tanlang:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 @router.callback_query(F.data.startswith("shop:payment:"))
 async def choose_payment_method(callback: CallbackQuery, state: FSMContext) -> None:
     method = (callback.data or "").rsplit(":", 1)[-1]
-    if method == "click" and click_card() is None:
-        await callback.answer("Click sozlanmagan.", show_alert=True)
-        return
     if method == "telegram" and payment_config() is None:
-        await callback.answer("Telegram to'lovi sozlanmagan.", show_alert=True)
+        await callback.answer("Onlayn to'lov sozlanmagan.", show_alert=True)
         return
-    if method not in {"on_receipt", "click", "telegram"}:
+    if method not in {"on_receipt", "telegram"}:
         await callback.answer("To'lov usuli yaroqsiz.", show_alert=True)
         return
     await state.update_data(payment_method=method)
@@ -703,16 +690,10 @@ async def place_order(
             )
         except Exception:
             payment_sent = False
-    card = click_card() if order.payment_method == "click" else None
     if payment_sent:
         response = f"Buyurtma #{order_id} saqlandi. Telegram to'lov oynasini to'ldiring."
     elif order.payment_method == "telegram":
         response = f"Buyurtma #{order_id} saqlandi, ammo invoice yuborilmadi. Admin bilan bog'laning."
-    elif card:
-        response = (
-            f"Buyurtma #{order_id} saqlandi. Click orqali {format_price(order.total)} so'm o'tkazing. "
-            f"Karta: {card['number']}. Izohga #{order_id} yozing."
-        )
     elif admin_notified:
         response = (
             f"Buyurtmangiz qabul qilindi! Raqami: #{order_id}. "

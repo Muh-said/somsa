@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 520" role="img" aria-label="Somsa">
+  <rect width="700" height="520" fill="#f3e3c3"/>
+  <ellipse cx="350" cy="420" rx="210" ry="26" fill="#000" opacity=".12"/>
+  <path d="M350 90 L560 400 Q350 450 140 400 Z" fill="#d9993f"/>
+  <path d="M350 90 L560 400 Q350 450 140 400 Z" fill="none" stroke="#a8651c" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M350 150 L470 360 Q350 390 230 360 Z" fill="#e9b25c" opacity=".7"/>
+  <g fill="#fff6dc" opacity=".9"><circle cx="330" cy="250" r="6"/><circle cx="372" cy="280" r="6"/><circle cx="345" cy="315" r="6"/><circle cx="395" cy="330" r="5"/><circle cx="300" cy="320" r="5"/></g>
+</svg>

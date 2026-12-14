@@ -26,7 +26,7 @@ from bot.order_store import (
 )
 
 router = Router()
-logger = logging.getLogger("ur_somsa_bot.operations")
+logger = logging.getLogger("coffee_bot.operations")
 STATUS_LABELS = {
     "new": "Yangi", "confirmed": "Qabul qilindi", "preparing": "Tayyorlanmoqda",
     "ready": "Tayyor", "on_the_way": "Yo'lda", "delivered": "Yetkazildi",
@@ -61,7 +61,9 @@ def _order_text(order: dict[str, Any]) -> str:
     if isinstance(raw_items, list):
         for item in raw_items:
             if isinstance(item, dict):
-                items.append(f"• {html.escape(str(item.get('name', '')))} × {int(item.get('quantity', 0))}")
+                items.append(
+                    f"• {html.escape(str(item.get('name', '')))} × {int(item.get('quantity', 0))}"
+                )
     lines = [
         f"<b>Buyurtma #{html.escape(str(order['order_id']))}</b>",
         f"Holati: {STATUS_LABELS.get(str(order.get('status')), str(order.get('status')))}",
@@ -84,8 +86,12 @@ def _courier_order_keyboard(order: dict[str, Any]) -> InlineKeyboardMarkup:
     if lat is not None and lng is not None:
         coordinates = f"{lat},{lng}"
         rows.append([
-            InlineKeyboardButton(text="Google Maps", url=f"https://www.google.com/maps/search/?api=1&query={quote(coordinates)}"),
-            InlineKeyboardButton(text="Yo'nalish", url=f"https://www.google.com/maps/dir/?api=1&destination={quote(coordinates)}"),
+            InlineKeyboardButton(
+                text="Google Maps", url=f"https://www.google.com/maps/search/?api=1&query={quote(coordinates)}"
+            ),
+            InlineKeyboardButton(
+                text="Yo'nalish", url=f"https://www.google.com/maps/dir/?api=1&destination={quote(coordinates)}"
+            ),
         ])
     rows.append([
         InlineKeyboardButton(text="Yo'ldaman", callback_data=f"ops:courier:status:{order_id}:on_the_way"),
@@ -99,13 +105,19 @@ async def _notify_customer(bot: Bot, order: dict[str, Any], status: str) -> None
     if not isinstance(customer_id, int):
         return
     try:
-        await bot.send_message(customer_id, f"Buyurtma #{order['order_id']} holati: {STATUS_LABELS.get(status, status)}.")
+        await bot.send_message(
+            customer_id,
+            f"Buyurtma #{order['order_id']} holati: {STATUS_LABELS.get(status, status)}.",
+        )
     except Exception:
         logger.exception("Buyurtma holati mijozga yetkazilmadi (#%s)", order.get("order_id"))
 
 
-async def _show_courier_order(bot: Bot, chat_id: int, order: dict[str, Any], *, message: Message | None = None) -> None:
-    text, keyboard = _order_text(order), _courier_order_keyboard(order)
+async def _show_courier_order(
+    bot: Bot, chat_id: int, order: dict[str, Any], *, message: Message | None = None
+) -> None:
+    text = _order_text(order)
+    keyboard = _courier_order_keyboard(order)
     if message is not None:
         await message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
     else:
@@ -156,7 +168,10 @@ async def choose_courier_to_remove(callback: CallbackQuery, database_path: Path)
     if not is_admin(database_path, callback.from_user.id):
         await callback.answer("Bu amal faqat admin uchun.", show_alert=True)
         return
-    rows = [[InlineKeyboardButton(text=f"{item['name'] or item['phone'] or item['telegram_id']} · {item['telegram_id']}", callback_data=f"ops:courier:remove:{item['telegram_id']}")] for item in list_couriers(database_path)]
+    rows = [[InlineKeyboardButton(
+        text=f"{item['name'] or item['phone'] or item['telegram_id']} · {item['telegram_id']}",
+        callback_data=f"ops:courier:remove:{item['telegram_id']}",
+    )] for item in list_couriers(database_path)]
     rows.append([InlineKeyboardButton(text="Orqaga", callback_data="ops:couriers")])
     await callback.answer()
     if isinstance(callback.message, Message):
@@ -183,7 +198,8 @@ async def open_courier_menu(message: Message, database_path: Path) -> None:
     if user is None or not is_courier(database_path, user.id):
         await message.answer("Kuryerlar uchun ruxsat yo'q.")
         return
-    await message.answer("Kuryer buyurtmalari:", reply_markup=courier_menu_keyboard(len(list_available_delivery_orders(database_path))))
+    count = len(list_available_delivery_orders(database_path))
+    await message.answer("Kuryer buyurtmalari:", reply_markup=courier_menu_keyboard(count))
 
 
 @router.callback_query(F.data == "ops:courier:new")
@@ -192,11 +208,17 @@ async def show_available_orders(callback: CallbackQuery, database_path: Path) ->
         await callback.answer("Kuryerlar uchun ruxsat yo'q.", show_alert=True)
         return
     orders = list_available_delivery_orders(database_path)
-    rows = [[InlineKeyboardButton(text=f"#{order['order_id']} · {order['customer_name']} · {format_price(int(order['total']))} so'm", callback_data=f"ops:courier:claim:{order['order_id']}")] for order in orders]
+    rows = [[InlineKeyboardButton(
+        text=f"#{order['order_id']} · {order['customer_name']} · {format_price(int(order['total']))} so'm",
+        callback_data=f"ops:courier:claim:{order['order_id']}",
+    )] for order in orders]
     rows.append([InlineKeyboardButton(text="Mening buyurtmalarim", callback_data="ops:courier:mine")])
     await callback.answer()
     if isinstance(callback.message, Message):
-        await callback.message.edit_text(f"Yangi yetkazmalar: {len(orders)}", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.message.edit_text(
+            f"Yangi yetkazmalar: {len(orders)}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
 
 
 @router.callback_query(F.data.startswith("ops:courier:claim:"))
@@ -215,7 +237,8 @@ async def claim_order(callback: CallbackQuery, bot: Bot, database_path: Path) ->
             await _notify_customer(bot, changed, "confirmed")
     await callback.answer("Buyurtma sizga biriktirildi.")
     if order and isinstance(callback.message, Message):
-        await _show_courier_order(bot, callback.message.chat.id, get_delivery_order(database_path, order_id) or order, message=callback.message)
+        updated = get_delivery_order(database_path, order_id) or order
+        await _show_courier_order(bot, callback.message.chat.id, updated, message=callback.message)
 
 
 @router.callback_query(F.data == "ops:courier:mine")
@@ -224,7 +247,10 @@ async def show_my_orders(callback: CallbackQuery, database_path: Path) -> None:
         await callback.answer("Kuryerlar uchun ruxsat yo'q.", show_alert=True)
         return
     orders = list_courier_delivery_orders(database_path, callback.from_user.id)
-    rows = [[InlineKeyboardButton(text=f"#{order['order_id']} · {STATUS_LABELS.get(str(order['status']), str(order['status']))}", callback_data=f"ops:courier:open:{order['order_id']}")] for order in orders]
+    rows = [[InlineKeyboardButton(
+        text=f"#{order['order_id']} · {STATUS_LABELS.get(str(order['status']), str(order['status']))}",
+        callback_data=f"ops:courier:open:{order['order_id']}",
+    )] for order in orders]
     rows.append([InlineKeyboardButton(text="Yangi buyurtmalar", callback_data="ops:courier:new")])
     await callback.answer()
     if isinstance(callback.message, Message):
@@ -236,7 +262,8 @@ async def open_my_order(callback: CallbackQuery, bot: Bot, database_path: Path) 
     if not is_courier(database_path, callback.from_user.id):
         await callback.answer("Kuryerlar uchun ruxsat yo'q.", show_alert=True)
         return
-    order = get_delivery_order(database_path, (callback.data or "").rsplit(":", 1)[-1])
+    order_id = (callback.data or "").rsplit(":", 1)[-1]
+    order = get_delivery_order(database_path, order_id)
     if order is None or order["courier_id"] != callback.from_user.id:
         await callback.answer("Buyurtma sizga biriktirilmagan.", show_alert=True)
         return
@@ -262,7 +289,8 @@ async def courier_update_status(callback: CallbackQuery, bot: Bot, database_path
     await _notify_customer(bot, changed, status)
     await callback.answer("Holat yangilandi.")
     if isinstance(callback.message, Message):
-        await _show_courier_order(bot, callback.message.chat.id, get_delivery_order(database_path, order_id) or order, message=callback.message)
+        updated = get_delivery_order(database_path, order_id) or order
+        await _show_courier_order(bot, callback.message.chat.id, updated, message=callback.message)
 
 
 @router.callback_query(F.data.startswith("order:status:"))
