@@ -82,7 +82,7 @@ svg.ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-wi
 
 /* ---------- Layout ---------- */
 .page-shell { width: min(100% - 32px, 1080px); margin: 0 auto; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
-.topbar { height: 64px; display: flex; justify-content: space-between; align-items: center; }
+.topbar { height: 64px; min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--red); border-radius: 50%; transform: rotate(-35deg); }
 .brand-mark span { width: 9px; height: 17px; border-radius: 80% 10% 80% 10%; background: var(--red); }
@@ -177,6 +177,8 @@ h2 { margin-bottom: 0; font-family: var(--serif); font-size: 30px; font-weight: 
 .checkout-total { display: flex; justify-content: space-between; margin: 10px 0 16px; padding: 13px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 700; }
 .checkout-total strong { color: var(--red); }
 #checkout-form { display: grid; gap: 8px; }
+.customer-fields { display: grid; gap: 8px; }
+.profile-summary { margin-top: 6px; }
 .field-label { margin-top: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
 input:not([type="radio"]), textarea { width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; outline: none; background: var(--field); color: var(--ink); font-size: 16px; /* 16px stops iOS zoom-on-focus */ box-shadow: inset 0 1px 3px rgb(0 0 0 / 8%); transition: border-color .15s, box-shadow .15s, background-color .15s; -webkit-appearance: none; appearance: none; }
 input:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 24%, transparent); }
@@ -261,8 +263,8 @@ button:focus-visible, a:focus-visible, .choice:has(input:focus-visible) { outlin
 :root[data-theme="dark"] .theme-thumb { transform: translateX(20px); }
 :root[data-theme="dark"] .theme-sun { opacity: .5; }
 :root[data-theme="dark"] .theme-moon { color: #e7c77f; opacity: 1; }
-.language-picker { position: relative; }
-.language-trigger { min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--rim); border-radius: 14px; background: var(--glass-solid); color: var(--ink); box-shadow: var(--glass-shadow), inset 0 1px var(--rim); font-size: 10px; font-weight: 700; cursor: pointer; }
+.language-picker { position: relative; flex: 0 0 auto; }
+.language-trigger { min-height: 36px; display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--rim); border-radius: 14px; background: var(--glass-solid); color: var(--ink); box-shadow: var(--glass-shadow), inset 0 1px var(--rim); font-size: 10px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 #language-code { color: var(--muted); font-size: 9px; font-weight: 700; }
 .language-menu { position: absolute; top: calc(100% + 10px); right: 0; z-index: 20; width: 224px; padding: 10px; border: 1px solid var(--rim); border-radius: 20px; background: color-mix(in srgb, var(--glass-solid) 94%, transparent); box-shadow: var(--glass-shadow), inset 0 1px var(--rim); backdrop-filter: blur(24px) saturate(170%); -webkit-backdrop-filter: blur(24px) saturate(170%); animation: rise-in .18s both; }
 .language-heading { margin: 3px 8px 8px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
@@ -274,6 +276,9 @@ button:focus-visible, a:focus-visible, .choice:has(input:focus-visible) { outlin
 .language-menu button.selected .language-check { opacity: 1; }
 .theme-toggle:focus-visible, .language-trigger:focus-visible, .language-menu button:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 @media (max-width: 620px) {
+  .topbar { height: auto; min-height: 64px; flex-wrap: wrap; gap: 8px; }
+  .brand { margin-right: auto; }
   .location { display: none; }
+  .topbar-tools { margin-left: auto; }
   .language-menu { width: min(224px, calc(100vw - 32px)); }
 }

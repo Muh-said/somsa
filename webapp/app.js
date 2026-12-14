@@ -1,4 +1,4 @@
-const PRODUCTS = [
+const DEFAULT_PRODUCTS = [
   { id: "go-shtli", name: "Go'shtli somsa", category: "meat", label: "KO‘P TANLANADI", price: 18000, description: "Yupqa xamir, shirali go'sht va piyoz.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
   { id: "tandir", name: "Tandir somsa", category: "meat", label: "TANDIRDAN", price: 24000, description: "Tandirda qizarib pishgan, to‘yimli somsa.", image: "https://images.unsplash.com/photo-1601050690117-94f5f6fa8bd7?auto=format&fit=crop&w=700&q=85" },
   { id: "tovuqli", name: "Tovuqli somsa", category: "chicken", label: "YENGIL", price: 17000, description: "Tovuq go'shti, piyoz va mayin ziravorlar.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
@@ -6,6 +6,7 @@ const PRODUCTS = [
   { id: "kartoshkali", name: "Kartoshkali somsa", category: "vegetarian", label: "SABZAVOTLI", price: 13000, description: "Kartoshka, piyoz va uy ziravorlari.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
   { id: "kokatli", name: "Ko'katli somsa", category: "vegetarian", label: "KO‘KATLAR BILAN", price: 15000, description: "Yangi ko'katlar solingan yengil somsa.", image: "https://images.unsplash.com/photo-1601050690117-94f5f6fa8bd7?auto=format&fit=crop&w=700&q=85" },
 ];
+let PRODUCTS = DEFAULT_PRODUCTS;
 
 
 const localeConfig = window.APP_LOCALES;
@@ -29,9 +30,31 @@ const t = (key, values = {}) => {
   const text = currentStrings()[key] ?? localeConfig.strings.uz[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 };
-const productText = (product, field) => localeConfig.products[product.id]?.[field]?.[currentLocale]
-  ?? localeConfig.products[product.id]?.[field]?.uz
-  ?? product[field];
+const profileChoiceCopy = {
+  "uz-Cyrl": { question: "Ботдаги маълумотлардан фойдаланилсинми?", yes: "Ҳа, ботдаги маълумотлар", custom: "Бошқа исм ёки телефон" },
+  uz: { question: "Botdagi ma’lumotlardan foydalanilsinmi?", yes: "Ha, botdagi ma’lumotlar", custom: "Boshqa ism yoki telefon" },
+  ru: { question: "Использовать данные из бота?", yes: "Да, данные из бота", custom: "Другое имя или телефон" },
+  en: { question: "Use the details saved in the bot?", yes: "Yes, use bot details", custom: "Enter another name or phone" },
+  zh: { question: "使用机器人中保存的信息吗？", yes: "是，使用机器人信息", custom: "输入其他姓名或电话" },
+};
+function applyProfileChoiceCopy() {
+  const copy = profileChoiceCopy[currentLocale] || profileChoiceCopy.uz;
+  document.querySelectorAll("[data-profile-text]").forEach((element) => {
+    element.textContent = copy[element.dataset.profileText] || "";
+  });
+}
+const productText = (product, field) => {
+  const original = DEFAULT_PRODUCTS.find((item) => item.id === product.id);
+  const useTranslations = original && product[field] === original[field];
+  return useTranslations
+    ? localeConfig.products[product.id]?.[field]?.[currentLocale]
+      ?? localeConfig.products[product.id]?.[field]?.uz
+      ?? product[field]
+    : product[field];
+};
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+}[character]));
 const money = (amount) => `${new Intl.NumberFormat(currentLocaleInfo().number).format(amount)} ${currentLocaleInfo().currency}`;
 const $ = (selector, root = document) => root.querySelector(selector);
 const tg = window.Telegram?.WebApp;
@@ -41,6 +64,9 @@ const cartBar = $("#cart-bar");
 const overlay = $("#overlay");
 const sheet = $("#sheet");
 const form = $("#checkout-form");
+const profileChoice = $("#profile-choice");
+const profileFields = $("#customer-fields");
+const savedProfileSummary = $("#saved-profile-summary");
 const cart = loadCart();
 const themeToggle = $("#theme-toggle");
 const languageTrigger = $("#language-trigger");
@@ -126,6 +152,7 @@ function applyLocale() {
   document.querySelectorAll("[data-i18n-aria]").forEach((element) => {
     element.setAttribute("aria-label", t(element.dataset.i18nAria));
   });
+  applyProfileChoiceCopy();
   const localeInfo = currentLocaleInfo();
   $("#language-code").textContent = localeInfo.code;
   $("#language-name").textContent = localeInfo.name;
@@ -183,7 +210,7 @@ const iconSvg = (name) => `<svg class="ico" data-icon="${name}" viewBox="0 0 24 
 function loadCart() {
   try {
     const saved = JSON.parse(localStorage.getItem("ur-somsa-cart") || "{}");
-    return Object.fromEntries(Object.entries(saved).filter(([id, quantity]) => PRODUCTS.some((product) => product.id === id) && Number.isInteger(quantity) && quantity > 0 && quantity <= 20));
+    return Object.fromEntries(Object.entries(saved).filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0 && quantity <= 20));
   } catch {
     return {};
   }
@@ -191,6 +218,37 @@ function loadCart() {
 
 function saveCart() {
   try { localStorage.setItem("ur-somsa-cart", JSON.stringify(cart)); } catch { /* storage may be unavailable */ }
+}
+
+async function loadProductCatalog() {
+  try {
+    const response = await fetch("/api/products", { cache: "no-store" });
+    const result = await response.json();
+    if (response.ok && Array.isArray(result.products)) {
+      const defaults = new Map(DEFAULT_PRODUCTS.map((product) => [product.id, product]));
+      const products = result.products.filter((product) =>
+        product && /^[a-zA-Z0-9_-]{1,64}$/.test(product.id)
+        && typeof product.name === "string" && Number.isSafeInteger(product.price) && product.price > 0,
+      ).map((product) => {
+        const fallback = defaults.get(product.id);
+        const image = typeof product.image === "string" ? product.image : "";
+        return {
+          ...product,
+          category: fallback?.category || "other",
+          label: fallback?.label || "YANGI",
+          image: image.startsWith("/api/products/") || image.startsWith("https://")
+            ? image : fallback?.image || "",
+        };
+      });
+      if (products.length) PRODUCTS = products;
+    }
+  } catch { /* use the bundled catalog when the API is unavailable */ }
+  const availableIds = new Set(PRODUCTS.map((product) => product.id));
+  let cartChanged = false;
+  Object.keys(cart).forEach((id) => {
+    if (!availableIds.has(id)) { delete cart[id]; cartChanged = true; }
+  });
+  if (cartChanged) saveCart();
 }
 
 function restoreCustomerProfile() {
@@ -212,6 +270,15 @@ function saveCustomerProfile() {
   try { localStorage.setItem(customerStorageKey, JSON.stringify(profile)); } catch { /* storage may be unavailable */ }
 }
 
+function applyCustomerProfile(profile) {
+  if (!profile || typeof profile.name !== "string" || typeof profile.phone !== "string") return;
+  $("#customer-name").value = profile.name;
+  $("#customer-phone").value = profile.phone;
+  savedProfileSummary.textContent = `${t("yourName")}: ${profile.name} · ${t("yourPhone")}: ${profile.phone}`;
+  profileChoice.hidden = false;
+  profileFields.hidden = true;
+}
+
 restoreCustomerProfile();
 
 const totalCount = () => Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
@@ -231,10 +298,10 @@ function setQuantity(id, quantity) {
 /* ---------- Products (rendered ONCE; the cart only patches small bits of DOM) ---------- */
 function renderProducts() {
   grid.innerHTML = PRODUCTS.map((product, index) => `
-    <article class="product-card" data-product="${product.id}" data-category="${product.category}" style="animation-delay:${index * 45}ms">
-      <div class="product-photo"><img src="${product.image}" alt="${productText(product, "name")}" loading="lazy" decoding="async" onerror="this.hidden=true"><span class="product-category">${productText(product, "label")}</span></div>
-      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${productText(product, "name")}</h3><span class="product-price">${money(product.price)}</span></div>
-      <p class="product-description">${productText(product, "description")}</p>
+    <article class="product-card" data-product="${escapeHtml(product.id)}" data-category="${escapeHtml(product.category)}" style="animation-delay:${index * 45}ms">
+      <div class="product-photo"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(productText(product, "name"))}" loading="lazy" decoding="async" onerror="this.hidden=true"><span class="product-category">${escapeHtml(productText(product, "label"))}</span></div>
+      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${escapeHtml(productText(product, "name"))}</h3><span class="product-price">${money(product.price)}</span></div>
+      <p class="product-description">${escapeHtml(productText(product, "description"))}</p>
       <div class="qty glass" data-qty-for="${product.id}">
         <button class="qty-step" type="button" data-dec="${product.id}" aria-label="${t("decrease")}">${iconSvg("minus")}</button>
         <button class="qty-main" type="button" data-add="${product.id}">${iconSvg("plus")}<span class="qty-label"></span></button>
@@ -428,14 +495,28 @@ form.addEventListener("input", (event) => {
   event.target.classList.remove("invalid");
   saveCustomerProfile();
 });
+profileChoice.addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.name !== "profile_choice") return;
+  profileFields.hidden = input.value === "saved";
+  profileChoice.querySelectorAll(".choice").forEach((label) => {
+    label.classList.toggle("selected", label.contains(input) && input.checked);
+  });
+});
 
 async function loadConfig() {
+  let profile = null;
   try {
-    const response = await fetch("/api/config", { cache: "no-store" });
+    const response = await fetch("/api/config", {
+      cache: "no-store",
+      headers: tg?.initData ? { "X-Telegram-Init-Data": tg.initData } : {},
+    });
     const config = await response.json();
     clickEnabled = Boolean(config.click_enabled);
     telegramPaymentEnabled = Boolean(config.telegram_payment_enabled);
+    profile = config.profile;
   } catch { clickEnabled = false; }
+  applyCustomerProfile(profile);
   const choice = $("#click-choice");
   choice.classList.toggle("unavailable", !clickEnabled);
   $("input", choice).disabled = !clickEnabled;
@@ -465,6 +546,7 @@ form.addEventListener("submit", async (event) => {
     items: PRODUCTS.filter((product) => cart[product.id]).map((product) => ({ id: product.id, quantity: cart[product.id] })),
     name: data.get("name").trim(),
     phone: data.get("phone").trim(),
+    use_saved_profile: profileChoice.hidden || data.get("profile_choice") === "saved",
     fulfillment: data.get("fulfillment"),
     payment_method: data.get("payment_method"),
     address: data.get("address").trim(),
@@ -565,4 +647,5 @@ tg?.expand();
 try { tg?.disableVerticalSwipes?.(); } catch { /* Bot API < 7.7 */ }
 
 requestAnimationFrame(() => document.fonts?.ready?.then(moveThumb));
+loadProductCatalog().finally(applyLocale);
 loadConfig();

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import os
 import time
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 from types import SimpleNamespace
+from urllib.parse import urlencode
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -16,10 +18,10 @@ from bot.business_features import repeat_last_order, send_broadcast
 from bot.business_hours import closed_message
 from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
-from bot.main import InvalidInitData, normalize_phone, validate_telegram_init_data, version_webapp_url
+from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
 from bot.orders import build_order
-from bot.order_store import get_products, link_customer_phone, save_order
+from bot.order_store import create_product, get_products, is_admin, link_customer_phone, save_order, set_customer_name
 from bot.telegram_shop import (
     cart_keyboard,
     cart_message_text,
@@ -27,6 +29,17 @@ from bot.telegram_shop import (
     product_menu_keyboard,
 )
 from bot.telegram_payments import payment_config
+
+
+def _signed_init_data(telegram_id: int, token: str) -> str:
+    pairs = {
+        "auth_date": str(int(time.time())),
+        "user": json.dumps({"id": telegram_id, "first_name": "Ali"}),
+    }
+    check_string = "\n".join(f"{key}={value}" for key, value in sorted(pairs.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    pairs["hash"] = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+    return urlencode(pairs)
 
 
 class ExternalIntegrationConfigTests(unittest.TestCase):
@@ -54,6 +67,68 @@ class BusinessHoursTests(unittest.TestCase):
 
         self.assertIsNone(closed_message(schedule="22:00-06:00", timezone_name="UTC", now=late_night))
         self.assertIsNone(closed_message(schedule="", timezone_name="UTC", now=midday))
+
+
+class AdminNotificationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_order_is_sent_to_each_configured_admin(self):
+        product_id = next(iter(PRODUCTS))
+        order = build_order({
+            "items": [{"id": product_id, "quantity": 1}],
+            "name": "Ali", "phone": "+998901234567", "fulfillment": "pickup",
+            "address": "", "note": "",
+        }, products=PRODUCTS)
+        bot = SimpleNamespace(send_message=AsyncMock())
+
+        notified = await notify_admin(bot, "9001, 9002", "ORDER2", order, 42)
+
+        self.assertTrue(notified)
+        self.assertEqual([call.args[0] for call in bot.send_message.await_args_list], [9001, 9002])
+        self.assertIn("Sana/vaqt:", bot.send_message.await_args.args[1])
+
+
+class WebProductApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_product_is_exposed_and_telegram_photo_is_proxied(self):
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "products.sqlite3"
+            product_id = create_product(database_path, "New samsa", 21000, "Fresh", "telegram-file", 9001)
+
+            async def download_file(file_path, destination):
+                destination.write(b"image-bytes")
+
+            bot = SimpleNamespace(
+                get_file=AsyncMock(return_value=SimpleNamespace(file_path="photos/image.jpg")),
+                download_file=AsyncMock(side_effect=download_file),
+            )
+            request = SimpleNamespace(
+                app={"bot": bot}, match_info={"product_id": product_id}
+            )
+            with patch("bot.main.DATABASE_PATH", database_path):
+                products_response = await api_products(SimpleNamespace())
+                image_response = await api_product_image(request)
+
+            product = next(item for item in json.loads(products_response.text)["products"] if item["id"] == product_id)
+            self.assertEqual(product["image"], f"/api/products/{product_id}/image")
+            self.assertEqual(image_response.body, b"image-bytes")
+
+
+class WebProfileApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_config_returns_profile_for_valid_telegram_user(self):
+        token = "test-bot-token"
+        telegram_id = 9011
+        with TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "profile.sqlite3"
+            link_customer_phone(database_path, telegram_id, "+998901234567")
+            set_customer_name(database_path, telegram_id, "Ali")
+            request = SimpleNamespace(headers={
+                "X-Telegram-Init-Data": _signed_init_data(telegram_id, token)
+            })
+
+            with patch("bot.main.DATABASE_PATH", database_path), patch("bot.main.BOT_TOKEN", token):
+                response = await api_config(request)
+
+        self.assertEqual(json.loads(response.text)["profile"], {
+            "name": "Ali", "phone": "+998901234567"
+        })
 
 
 class RepeatOrderTests(unittest.IsolatedAsyncioTestCase):
@@ -140,6 +215,10 @@ class ReverseGeocodingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TelegramShopKeyboardTests(unittest.TestCase):
+    def test_comma_separated_admin_chat_ids_receive_admin_permissions(self):
+        with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
+            self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
+
     def test_phone_normalization_requires_uzbek_number(self):
         self.assertEqual(normalize_phone("90 123 45 67"), "+998901234567")
         with self.assertRaises(ValueError):
@@ -149,7 +228,7 @@ class TelegramShopKeyboardTests(unittest.TestCase):
     def test_webapp_url_busts_telegram_cache_and_preserves_existing_query(self):
         self.assertEqual(
             version_webapp_url("https://coffee.example.uz/?source=bot&ui=old"),
-            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-2",
+            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-4",
         )
 
     def test_persistent_main_keyboard_keeps_only_chat_order_button(self):

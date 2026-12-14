@@ -57,6 +57,7 @@ class EditProductState(StatesGroup):
 def _admin_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Mahsulot qo'shish", callback_data="admin:add")],
+        [InlineKeyboardButton(text="Mahsulotlar ro'yxati", callback_data="admin:products:0")],
         [InlineKeyboardButton(text="Tahrirlash", callback_data="admin:edit:0")],
         [InlineKeyboardButton(text="O'chirish", callback_data="admin:delete:0")],
         [InlineKeyboardButton(text="Mahsulot mavjudligi", callback_data="admin:stock:0")],
@@ -64,6 +65,23 @@ def _admin_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Mijozlarga xabar", callback_data="admin:broadcast")],
         [InlineKeyboardButton(text="Kuryerlarni boshqarish", callback_data="ops:couriers")],
     ])
+
+
+async def _edit_admin_message(
+    callback: CallbackQuery,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    if not isinstance(callback.message, Message):
+        return
+    if callback.message.photo:
+        await callback.message.edit_caption(
+            caption=text, reply_markup=reply_markup, parse_mode="HTML"
+        )
+    else:
+        await callback.message.edit_text(
+            text, reply_markup=reply_markup, parse_mode="HTML"
+        )
 
 
 def _product_picker(products: dict[str, dict[str, Any]], action: str, page: int) -> InlineKeyboardMarkup:
@@ -167,6 +185,53 @@ async def open_admin_panel(message: Message, database_path: Path) -> None:
     await message.answer("Mahsulotlarni boshqarish:", reply_markup=_admin_menu())
 
 
+@router.callback_query(F.data.regexp(r"^admin:products:\d+$"))
+async def show_admin_products(callback: CallbackQuery, database_path: Path) -> None:
+    if not is_admin(database_path, callback.from_user.id):
+        await callback.answer("Bu amal faqat admin uchun.", show_alert=True)
+        return
+    page = int((callback.data or "admin:products:0").rsplit(":", 1)[-1])
+    products = list(get_products(database_path, available_only=False).items())
+    page_size = 5
+    start = page * page_size
+    if start >= len(products) and page:
+        page = max(0, (len(products) - 1) // page_size)
+        start = page * page_size
+    await callback.answer()
+    if not isinstance(callback.message, Message):
+        return
+    for product_id, product in products[start:start + page_size]:
+        name = html.escape(str(product["name"]))
+        description = html.escape(str(product.get("description", ""))[:500])
+        stock = "Mavjud" if product.get("is_available", True) else "Tugagan"
+        caption = f"<b>{name}</b> · {format_price(int(product['price']))} so'm\n{description}\n{stock}"
+        actions = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Tahrirlash", callback_data=f"admin:select:edit:{product_id}"),
+            InlineKeyboardButton(text="O'chirish", callback_data=f"admin:select:delete:{product_id}"),
+        ]])
+        photo = str(product.get("photo_file_id", ""))
+        if photo:
+            await callback.message.answer_photo(
+                photo=photo, caption=caption, reply_markup=actions, parse_mode="HTML"
+            )
+        else:
+            await callback.message.answer(
+                caption, reply_markup=actions, parse_mode="HTML"
+            )
+    navigation: list[InlineKeyboardButton] = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton(text="⬅️", callback_data=f"admin:products:{page - 1}"))
+    if start + page_size < len(products):
+        navigation.append(InlineKeyboardButton(text="➡️", callback_data=f"admin:products:{page + 1}"))
+    rows = [navigation] if navigation else []
+    rows.append([InlineKeyboardButton(text="Menyu", callback_data="admin:menu")])
+    await _edit_admin_message(
+        callback,
+        f"Mahsulotlar ro'yxati · {page + 1}/{max(1, (len(products) + page_size - 1) // page_size)}",
+        InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
 @router.callback_query(F.data == "admin:menu")
 async def return_admin_menu(callback: CallbackQuery, database_path: Path) -> None:
     if not is_admin(database_path, callback.from_user.id):
@@ -174,7 +239,7 @@ async def return_admin_menu(callback: CallbackQuery, database_path: Path) -> Non
         return
     await callback.answer()
     if isinstance(callback.message, Message):
-        await callback.message.edit_text("Mahsulotlarni boshqarish:", reply_markup=_admin_menu())
+        await _edit_admin_message(callback, "Mahsulotlarni boshqarish:", _admin_menu())
 
 
 @router.callback_query(F.data == "admin:add")
@@ -347,7 +412,7 @@ async def choose_edit_field(callback: CallbackQuery, state: FSMContext, database
     rows = [[InlineKeyboardButton(text=label, callback_data=f"admin:field:{field}:{product_id}")] for field, label in EDIT_FIELDS.items()]
     await callback.answer()
     if isinstance(callback.message, Message):
-        await callback.message.edit_text(f"{html.escape(str(product['name']))}: qaysi maydonni tahrirlaymiz?", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+        await _edit_admin_message(callback, f"{html.escape(str(product['name']))}: qaysi maydonni tahrirlaymiz?", InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 @router.callback_query(F.data.startswith("admin:field:"))
@@ -431,13 +496,13 @@ async def confirm_product_delete_prompt(callback: CallbackQuery, database_path: 
         return
     await callback.answer()
     if isinstance(callback.message, Message):
-        await callback.message.edit_text(
+        await _edit_admin_message(
+            callback,
             f"Aniq o'chirilsinmi: <b>{html.escape(str(product['name']))}</b>?",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="Ha, o'chirish", callback_data=f"admin:delete:confirm:{product_id}"),
                 InlineKeyboardButton(text="Bekor qilish", callback_data="admin:menu"),
             ]]),
-            parse_mode="HTML",
         )
 
 
@@ -452,7 +517,7 @@ async def soft_delete_product(callback: CallbackQuery, database_path: Path) -> N
         return
     await callback.answer("Mahsulot o'chirildi.")
     if isinstance(callback.message, Message):
-        await callback.message.edit_text("Mahsulot o'chirildi.", reply_markup=_admin_menu())
+        await _edit_admin_message(callback, "Mahsulot o'chirildi.", _admin_menu())
 
 
 @router.callback_query(F.data == "admin:cancel")
@@ -463,4 +528,4 @@ async def cancel_admin_action(callback: CallbackQuery, state: FSMContext, databa
     await state.clear()
     await callback.answer("Bekor qilindi.")
     if isinstance(callback.message, Message):
-        await callback.message.edit_text("Mahsulotlarni boshqarish:", reply_markup=_admin_menu())
+        await _edit_admin_message(callback, "Mahsulotlarni boshqarish:", _admin_menu())

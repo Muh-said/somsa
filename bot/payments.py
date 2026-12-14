@@ -7,6 +7,7 @@ from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.google_sheets import sync_order_reports
+from bot.notifications import parse_admin_chat_ids
 from bot.order_actions import admin_order_keyboard
 from bot.order_store import is_admin, set_payment_status
 
@@ -44,7 +45,7 @@ async def review_payment(
     if (
         not admin_chat_id
         or not isinstance(message, Message)
-        or str(message.chat.id) != admin_chat_id
+        or message.chat.id not in parse_admin_chat_ids(admin_chat_id)
         or not is_admin(database_path, callback.from_user.id)
     ):
         await callback.answer("Ruxsat yo'q.", show_alert=True)
