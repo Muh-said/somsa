@@ -12,9 +12,9 @@ services:
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_CHAT_ID
-        sync: false
+        value: "8770407136,5002825700"
       - key: ADMIN_IDS
-        sync: false
+        value: "8770407136,5002825700"
       - key: TENANT_ID
         value: default
       - key: GOOGLE_GEOCODING_API_KEY

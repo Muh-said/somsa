@@ -1,6 +1,7 @@
 import logging
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.order_store import format_order
 from bot.order_actions import admin_order_keyboard
@@ -25,6 +26,19 @@ def parse_admin_chat_ids(admin_chat_ids: str) -> list[int]:
     return parsed
 
 
+def _order_keyboard(order_id: str, order: Order) -> InlineKeyboardMarkup:
+    keyboard = admin_order_keyboard(
+        order_id, click_payment=order.payment_method == "click"
+    )
+    rows = [list(row) for row in keyboard.inline_keyboard]
+    if order.fulfillment == "delivery" and order.lat is not None and order.lng is not None:
+        rows.append([InlineKeyboardButton(
+            text="📍 Google Maps",
+            url=f"https://www.google.com/maps/search/?api=1&query={order.lat},{order.lng}",
+        )])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def notify_admin(
     bot: Bot,
     admin_chat_id: str,
@@ -47,9 +61,7 @@ async def notify_admin(
                 chat_id,
                 format_order(order_id, order, telegram_id),
                 parse_mode="HTML",
-                reply_markup=admin_order_keyboard(
-                    order_id, click_payment=order.payment_method == "click"
-                ),
+                reply_markup=_order_keyboard(order_id, order),
             )
         except Exception:
             all_notified = False

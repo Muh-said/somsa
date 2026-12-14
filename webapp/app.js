@@ -270,13 +270,20 @@ function saveCustomerProfile() {
   try { localStorage.setItem(customerStorageKey, JSON.stringify(profile)); } catch { /* storage may be unavailable */ }
 }
 
+function setProfileFieldsVisible(visible) {
+  profileFields.hidden = !visible;
+  profileFields.querySelectorAll('input[name="name"], input[name="phone"]').forEach((field) => {
+    field.required = visible;
+  });
+}
+
 function applyCustomerProfile(profile) {
   if (!profile || typeof profile.name !== "string" || typeof profile.phone !== "string") return;
   $("#customer-name").value = profile.name;
   $("#customer-phone").value = profile.phone;
   savedProfileSummary.textContent = `${t("yourName")}: ${profile.name} · ${t("yourPhone")}: ${profile.phone}`;
   profileChoice.hidden = false;
-  profileFields.hidden = true;
+  setProfileFieldsVisible(false);
 }
 
 restoreCustomerProfile();
@@ -476,6 +483,10 @@ form.addEventListener("change", (event) => {
   haptic("light");
 });
 
+const initialDelivery = form.fulfillment.value === "delivery";
+$("#address-wrap").hidden = !initialDelivery;
+$("#customer-address").required = initialDelivery;
+
 $("#request-location").addEventListener("click", () => {
   const status = $("#location-status");
   if (!navigator.geolocation) { status.textContent = t("locationUnsupported"); return; }
@@ -498,7 +509,7 @@ form.addEventListener("input", (event) => {
 profileChoice.addEventListener("change", (event) => {
   const input = event.target;
   if (input.name !== "profile_choice") return;
-  profileFields.hidden = input.value === "saved";
+  setProfileFieldsVisible(input.value === "custom");
   profileChoice.querySelectorAll(".choice").forEach((label) => {
     label.classList.toggle("selected", label.contains(input) && input.checked);
   });

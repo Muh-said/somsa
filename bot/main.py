@@ -81,7 +81,7 @@ def version_webapp_url(url: str) -> str:
         for key, value in parse_qsl(parsed_url.query, keep_blank_values=True)
         if key != "ui"
     ]
-    query.append(("ui", "ur-somsa-ui-4"))
+    query.append(("ui", "ur-somsa-ui-5"))
     return urlunsplit(parsed_url._replace(query=urlencode(query)))
 
 

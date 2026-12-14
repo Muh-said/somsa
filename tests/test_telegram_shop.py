@@ -85,6 +85,20 @@ class AdminNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[0] for call in bot.send_message.await_args_list], [9001, 9002])
         self.assertIn("Sana/vaqt:", bot.send_message.await_args.args[1])
 
+    async def test_delivery_notification_includes_google_maps_link(self):
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}],
+            "name": "Ali", "phone": "+998901234567", "fulfillment": "delivery",
+            "address": "Toshkent", "lat": 41.3, "lng": 69.2, "note": "",
+        }, products=PRODUCTS)
+        bot = SimpleNamespace(send_message=AsyncMock())
+
+        await notify_admin(bot, "9001", "ORDER3", order, 42)
+
+        keyboard = bot.send_message.await_args.kwargs["reply_markup"]
+        map_button = next(button for row in keyboard.inline_keyboard for button in row if button.url)
+        self.assertEqual(map_button.url, "https://www.google.com/maps/search/?api=1&query=41.3,69.2")
+
 
 class WebProductApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_product_is_exposed_and_telegram_photo_is_proxied(self):
@@ -228,7 +242,7 @@ class TelegramShopKeyboardTests(unittest.TestCase):
     def test_webapp_url_busts_telegram_cache_and_preserves_existing_query(self):
         self.assertEqual(
             version_webapp_url("https://coffee.example.uz/?source=bot&ui=old"),
-            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-4",
+            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-5",
         )
 
     def test_persistent_main_keyboard_keeps_only_chat_order_button(self):
