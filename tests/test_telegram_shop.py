@@ -233,6 +233,10 @@ class TelegramShopKeyboardTests(unittest.TestCase):
         with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
             self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
 
+    def test_explicit_admin_ids_receive_admin_permissions(self):
+        with patch.dict(os.environ, {"ADMIN_IDS": "9001, 9002", "ADMIN_CHAT_ID": ""}):
+            self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
+
 
     class AdminStartTests(unittest.IsolatedAsyncioTestCase):
         async def test_configured_admin_gets_menu_without_customer_registration(self):
