@@ -35,7 +35,7 @@ from bot.business_features import router as business_features_router
 from bot.customer_features import router as customer_features_router
 from bot.google_sheets import retry_pending_order_reports, sync_order_reports
 from bot.notifications import notify_admin, parse_admin_chat_ids
-from bot.orders import InvalidOrder, build_order, format_price
+from bot.orders import InvalidOrder, build_order, format_delivery_address, format_price
 from bot.order_store import (
     add_saved_address,
     get_customer_by_telegram,
@@ -81,7 +81,7 @@ def version_webapp_url(url: str) -> str:
         for key, value in parse_qsl(parsed_url.query, keep_blank_values=True)
         if key != "ui"
     ]
-    query.append(("ui", "ur-somsa-ui-5"))
+    query.append(("ui", "ur-somsa-ui-6"))
     return urlunsplit(parsed_url._replace(query=urlencode(query)))
 
 
@@ -307,6 +307,13 @@ async def save_and_notify_order(
     if use_saved_profile:
         payload["name"] = profile["name"]
         payload["phone"] = profile["phone"]
+    if payload.get("fulfillment") == "delivery":
+        try:
+            payload["address"] = format_delivery_address(
+                payload.get("address", ""), payload.get("house_number", "")
+            )
+        except ValueError as exc:
+            raise InvalidOrder(str(exc)) from exc
     order = build_order(payload, telegram_name=telegram_name, products=get_products(DATABASE_PATH))
     raw_idempotency_key = payload.get("idempotency_key")
     idempotency_key = (
@@ -336,7 +343,11 @@ async def save_and_notify_order(
     )
     if order.lat is not None and order.lng is not None:
         add_saved_address(
-            DATABASE_PATH, cast(int, profile["id"]), order.lat, order.lng, order.address
+            DATABASE_PATH,
+            cast(int, profile["id"]),
+            order.lat,
+            order.lng,
+            order.address,
         )
     invoice_sent = False
     if order.payment_method == "telegram":
@@ -359,12 +370,22 @@ async def receive_order(message: Message, bot: Bot) -> None:
         raw_data = web_app_data.data
         if len(raw_data) > 4096:
             raise InvalidOrder("Buyurtma ma'lumotlari juda katta.")
-        payload = json.loads(raw_data)
+        raw_payload = json.loads(raw_data)
+        if not isinstance(raw_payload, dict):
+            raise InvalidOrder("Buyurtma ma'lumotlari noto'g'ri.")
+        payload = cast(dict[str, Any], raw_payload)
         profile = get_customer_by_telegram(DATABASE_PATH, customer.id)
         if profile is None or not profile["name"]:
             raise InvalidOrder("Buyurtma berish uchun avval botda /start orqali ro'yxatdan o'ting.")
         payload["name"] = profile["name"]
         payload["phone"] = profile["phone"]
+        if payload.get("fulfillment") == "delivery":
+            try:
+                payload["address"] = format_delivery_address(
+                    payload.get("address", ""), payload.get("house_number", "")
+                )
+            except ValueError as exc:
+                raise InvalidOrder(str(exc)) from exc
         raw_idempotency_key = payload.get("idempotency_key")
         idempotency_key = (
             f"{profile['id']}:{raw_idempotency_key}"
@@ -390,7 +411,13 @@ async def receive_order(message: Message, bot: Bot) -> None:
         idempotency_key=idempotency_key,
     )
     if order.lat is not None and order.lng is not None:
-        add_saved_address(DATABASE_PATH, cast(int, profile["id"]), order.lat, order.lng, order.address)
+        add_saved_address(
+            DATABASE_PATH,
+            cast(int, profile["id"]),
+            order.lat,
+            order.lng,
+            order.address,
+        )
     await sync_order_reports(DATABASE_PATH)
     admin_notified = await notify_admin(
         bot, ADMIN_CHAT_ID, order_id, order, customer.id

@@ -9,10 +9,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/styles.css?v=ur-somsa-ui-5">
+    <link rel="stylesheet" href="/assets/styles.css?v=ur-somsa-ui-6">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/assets/locales.js?v=ur-somsa-ui-5"></script>
-    <script src="/assets/app.js?v=ur-somsa-ui-5" defer></script>
+    <script src="/assets/locales.js?v=ur-somsa-ui-6"></script>
+    <script src="/assets/app.js?v=ur-somsa-ui-6" defer></script>
   </head>
   <body>
     <main class="page-shell">
@@ -104,7 +104,7 @@
               <label class="choice selected"><input type="radio" name="fulfillment" value="pickup" checked><span class="choice-title" data-i18n="pickup">O‘zim olib ketaman</span></label>
               <label class="choice"><input type="radio" name="fulfillment" value="delivery"><span class="choice-title" data-i18n="delivery">Yetkazib berish</span></label>
             </div></fieldset>
-            <div id="address-wrap" hidden><label class="field-label" for="customer-address" data-i18n="deliveryAddress">Yetkazib berish manzili</label><button class="location-button" id="request-location" type="button" data-i18n="locate">📍 Joylashuvni aniqlash</button><p class="form-hint" id="location-status" aria-live="polite" data-i18n="sendLocation">Buyurtma yetkazish nuqtasini yuboring.</p><input id="location-lat" name="lat" type="hidden"><input id="location-lng" name="lng" type="hidden"><textarea id="customer-address" name="address" rows="2" maxlength="250" placeholder="Ko‘cha, uy va mo‘ljal" data-i18n-placeholder="addressPlaceholder" required></textarea></div>
+            <div id="address-wrap" hidden><label class="field-label" for="customer-address" data-i18n="deliveryAddress">Yetkazib berish manzili</label><button class="location-button" id="request-location" type="button" data-i18n="locate">📍 Joylashuvni aniqlash</button><p class="form-hint" id="location-status" aria-live="polite" data-i18n="sendLocation">Buyurtma yetkazish nuqtasini yuboring.</p><a class="location-map" id="location-map" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openLocation" hidden></a><input id="location-lat" name="lat" type="hidden"><input id="location-lng" name="lng" type="hidden"><label class="field-label" for="customer-address" data-i18n="streetAddress">Ko‘cha, mahalla va mo‘ljal</label><textarea id="customer-address" name="address" rows="2" maxlength="215" placeholder="Ko‘cha, mahalla va mo‘ljal" data-i18n-placeholder="addressPlaceholder" required></textarea><label class="field-label" for="house-number" data-i18n="houseNumber">Uy/xonadon raqami</label><input id="house-number" name="house_number" type="text" autocomplete="address-line2" maxlength="30" placeholder="17/7" data-i18n-placeholder="houseNumberPlaceholder" required></div>
             <fieldset class="choice-field"><legend class="field-label" data-i18n="paymentMethod">To‘lov usuli</legend><div class="choice-options">
               <label class="choice selected"><input type="radio" name="payment_method" value="on_receipt" checked><span class="choice-title" data-i18n="payOnReceipt">Qabul qilganda</span><small data-i18n="cashOrTerminal">Naqd yoki terminal</small></label>
               <label class="choice" id="click-choice"><input type="radio" name="payment_method" value="click"><span class="choice-title">Click</span><small id="click-hint" data-i18n="cardTransfer">Kartaga o‘tkazma</small></label>

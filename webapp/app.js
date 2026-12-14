@@ -476,6 +476,7 @@ form.addEventListener("change", (event) => {
     const delivery = input.value === "delivery";
     $("#address-wrap").hidden = !delivery;
     $("#customer-address").required = delivery;
+    $("#house-number").required = delivery;
   }
   if (input.name === "payment_method") {
     $("#submit-label").textContent = input.value === "click" ? t("clickSubmit") : input.value === "telegram" ? t("telegramSubmit") : t("placeOrder");
@@ -486,15 +487,22 @@ form.addEventListener("change", (event) => {
 const initialDelivery = form.fulfillment.value === "delivery";
 $("#address-wrap").hidden = !initialDelivery;
 $("#customer-address").required = initialDelivery;
+$("#house-number").required = initialDelivery;
 
 $("#request-location").addEventListener("click", () => {
   const status = $("#location-status");
+  const mapLink = $("#location-map");
+  $("#location-lat").value = "";
+  $("#location-lng").value = "";
+  mapLink.hidden = true;
   if (!navigator.geolocation) { status.textContent = t("locationUnsupported"); return; }
   status.textContent = t("locationFinding");
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
       $("#location-lat").value = String(coords.latitude);
       $("#location-lng").value = String(coords.longitude);
+      mapLink.href = `https://www.google.com/maps/search/?api=1&query=${coords.latitude},${coords.longitude}`;
+      mapLink.hidden = false;
       status.textContent = t("locationSaved");
     },
     () => { status.textContent = t("locationFailed"); },
@@ -544,7 +552,10 @@ function validate() {
     field.classList.toggle("invalid", bad);
     if (bad && !first) first = field;
   });
-  if (first) { first.focus({ preventScroll: false }); showToast(first.type === "tel" ? t("badPhone") : t("noName")); }
+  if (first) {
+    first.focus({ preventScroll: false });
+    showToast(first.type === "tel" ? t("badPhone") : first.id === "house-number" ? t("houseNumberRequired") : t("noName"));
+  }
   return !first;
 }
 
@@ -553,6 +564,13 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!totalCount() || !validate()) return;
   const data = new FormData(form);
+  const streetAddress = data.get("address").trim();
+  const houseNumber = data.get("house_number").trim();
+  const deliveryAddress = `${streetAddress}, ${t("housePrefix")} ${houseNumber}`;
+  if (data.get("fulfillment") === "delivery" && deliveryAddress.length > 250) {
+    showToast(t("addressTooLong"));
+    return;
+  }
   const payload = {
     items: PRODUCTS.filter((product) => cart[product.id]).map((product) => ({ id: product.id, quantity: cart[product.id] })),
     name: data.get("name").trim(),
@@ -560,7 +578,8 @@ form.addEventListener("submit", async (event) => {
     use_saved_profile: profileChoice.hidden || data.get("profile_choice") === "saved",
     fulfillment: data.get("fulfillment"),
     payment_method: data.get("payment_method"),
-    address: data.get("address").trim(),
+    address: data.get("fulfillment") === "delivery" ? streetAddress : "",
+    house_number: data.get("fulfillment") === "delivery" ? houseNumber : "",
     lat: data.get("lat") ? Number(data.get("lat")) : null,
     lng: data.get("lng") ? Number(data.get("lng")) : null,
     note: data.get("note").trim(),

@@ -41,6 +41,21 @@ def format_price(amount: int) -> str:
     return f"{amount:,}".replace(",", " ")
 
 
+def format_delivery_address(address: Any, house_number: Any) -> str:
+    if not isinstance(address, str) or not isinstance(house_number, str):
+        raise ValueError("Manzil va uy raqamini matn ko'rinishida kiriting.")
+    address = address.strip()
+    house_number = house_number.strip()
+    if not address:
+        raise ValueError("Ko'cha, mahalla va mo'ljalni kiriting.")
+    if not 1 <= len(house_number) <= 30:
+        raise ValueError("Uy raqamini 1 dan 30 belgigacha kiriting.")
+    result = f"{address}, uy {house_number}" if address else f"Uy {house_number}"
+    if len(result) > 250:
+        raise ValueError("Manzil 250 belgidan oshmasligi kerak.")
+    return result
+
+
 def build_order(
     payload: Any,
     telegram_name: str = "",

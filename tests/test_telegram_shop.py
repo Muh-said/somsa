@@ -20,7 +20,7 @@ from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
 from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, show_menu, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
-from bot.orders import build_order
+from bot.orders import build_order, format_delivery_address
 from bot.order_store import create_product, get_products, is_admin, link_customer_phone, save_order, set_customer_name
 from bot.telegram_shop import (
     cart_keyboard,
@@ -256,10 +256,17 @@ class TelegramShopKeyboardTests(unittest.TestCase):
             normalize_phone("+1 202 555 0100")
         self.assertEqual(normalize_order_phone("+1 202 555 0100"), "+12025550100")
 
+    def test_delivery_address_includes_house_number(self):
+        self.assertEqual(format_delivery_address("Toshkent, Chilonzor", "17/7"), "Toshkent, Chilonzor, uy 17/7")
+        with self.assertRaises(ValueError):
+            format_delivery_address("Toshkent", "")
+        with self.assertRaises(ValueError):
+            format_delivery_address("", "17/7")
+
     def test_webapp_url_busts_telegram_cache_and_preserves_existing_query(self):
         self.assertEqual(
             version_webapp_url("https://coffee.example.uz/?source=bot&ui=old"),
-            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-5",
+            "https://coffee.example.uz/?source=bot&ui=ur-somsa-ui-6",
         )
 
     def test_persistent_main_keyboard_keeps_only_chat_order_button(self):
