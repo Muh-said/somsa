@@ -167,6 +167,15 @@ async def show_menu(message: Message, state: FSMContext, database_path: Path) ->
     language = str(profile.get("language", "uz")) if profile else (
         "ru" if customer.language_code == "ru" else "uz"
     )
+    if admin and (profile is None or not profile.get("name")):
+        await state.clear()
+        await message.answer(
+            "Admin menyusiga xush kelibsiz." if language != "ru" else "Добро пожаловать в меню администратора.",
+            reply_markup=main_menu_keyboard(
+                WEBAPP_URL, is_admin=True, is_courier=False, language=language
+            ),
+        )
+        return
     if profile is None:
         await state.set_state(RegistrationState.contact)
         await message.answer(

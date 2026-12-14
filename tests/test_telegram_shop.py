@@ -18,7 +18,7 @@ from bot.business_features import repeat_last_order, send_broadcast
 from bot.business_hours import closed_message
 from bot.geocoding import reverse_geocode
 from bot.keyboards import main_menu_keyboard
-from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, validate_telegram_init_data, version_webapp_url
+from bot.main import InvalidInitData, api_config, api_product_image, api_products, normalize_phone, show_menu, validate_telegram_init_data, version_webapp_url
 from bot.notifications import notify_admin
 from bot.orders import build_order
 from bot.order_store import create_product, get_products, is_admin, link_customer_phone, save_order, set_customer_name
@@ -232,6 +232,23 @@ class TelegramShopKeyboardTests(unittest.TestCase):
     def test_comma_separated_admin_chat_ids_receive_admin_permissions(self):
         with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
             self.assertTrue(is_admin(Path("unused.sqlite3"), 9002))
+
+
+    class AdminStartTests(unittest.IsolatedAsyncioTestCase):
+        async def test_configured_admin_gets_menu_without_customer_registration(self):
+            with TemporaryDirectory() as temp_dir:
+                message = SimpleNamespace(
+                    from_user=SimpleNamespace(id=9002, language_code="uz"),
+                    answer=AsyncMock(),
+                )
+                state = AsyncMock()
+                with patch.dict(os.environ, {"ADMIN_IDS": "", "ADMIN_CHAT_ID": "9001, 9002"}):
+                    await show_menu(message, state, Path(temp_dir) / "somsa.sqlite3")
+
+            state.clear.assert_awaited_once()
+            keyboard = message.answer.await_args.kwargs["reply_markup"]
+            labels = [button.text for row in keyboard.keyboard for button in row]
+            self.assertIn("⚙️ Mahsulotlar", labels)
 
     def test_phone_normalization_requires_uzbek_number(self):
         self.assertEqual(normalize_phone("90 123 45 67"), "+998901234567")
