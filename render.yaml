@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: coffee-telegram-bot
+    name: ur-somsa-telegram-bot
     runtime: python
     region: frankfurt
     plan: free
@@ -26,10 +26,18 @@ services:
       - key: PAYMENT_MINOR_UNIT
         value: "100"
       - key: DATABASE_PATH
-        value: /tmp/coffee_orders.sqlite3
+        value: /tmp/ur_somsa_orders.sqlite3
       - key: WEBAPP_URL
-        value: https://coffee-telegram-bot-pfih.onrender.com
+        value: https://ur-somsa-telegram-bot.onrender.com
       - key: SHEET_ID
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: CLICK_CARD_NUMBER
+        sync: false
+      - key: CLICK_CARD_HOLDER
+        sync: false
+      - key: SHEET_WEBHOOK_URL
+        sync: false
+      - key: SHEET_WEBHOOK_SECRET
         sync: false

@@ -25,12 +25,8 @@ router = Router()
 PAGE_SIZE = 5
 PRODUCT_PAGE_SIZE = 10
 STATUS_LABELS = {
-    "new": "Yangi",
-    "confirmed": "Tasdiqlangan",
-    "preparing": "Tayyorlanmoqda",
-    "ready": "Tayyor",
-    "on_the_way": "Yo'lda",
-    "delivered": "Yetkazildi",
+    "new": "Yangi", "confirmed": "Tasdiqlangan", "preparing": "Tayyorlanmoqda",
+    "ready": "Tayyor", "on_the_way": "Yo'lda", "delivered": "Yetkazildi",
     "cancelled": "Bekor qilingan",
 }
 STATUS_LABELS_RU = {
@@ -38,12 +34,7 @@ STATUS_LABELS_RU = {
     "ready": "Готов", "on_the_way": "В пути", "delivered": "Доставлен",
     "cancelled": "Отменён",
 }
-EDIT_FIELDS = {
-    "name": "Nomi",
-    "price": "Narxi",
-    "description": "Tavsifi",
-    "photo_file_id": "Rasmi",
-}
+EDIT_FIELDS = {"name": "Nomi", "price": "Narxi", "description": "Tavsifi", "photo_file_id": "Rasmi"}
 
 
 def _status_label(status: str, language: str) -> str:
@@ -95,7 +86,7 @@ async def _edit_admin_message(
 
 def _product_picker(products: dict[str, dict[str, Any]], action: str, page: int) -> InlineKeyboardMarkup:
     entries = list(products.items())
-    start = page * PRODUCT_PAGE_SIZE
+    start = max(page, 0) * PRODUCT_PAGE_SIZE
     rows = [[InlineKeyboardButton(
         text=("✅ " if item.get("is_available", True) else "⛔ ")
         + f"{item['name']} · {format_price(int(item['price']))} so'm",
@@ -115,10 +106,8 @@ def _product_picker(products: dict[str, dict[str, Any]], action: str, page: int)
 @router.message(F.text == "📦 Buyurtmalarim")
 @router.message(F.text == "📦 Мои заказы")
 async def show_order_history(message: Message, database_path: Path) -> None:
-    customer = message.from_user
-    if customer is None:
-        return
-    profile = get_customer_by_telegram(database_path, customer.id)
+    user = message.from_user
+    profile = get_customer_by_telegram(database_path, user.id) if user else None
     if profile is None:
         await message.answer("Avval /start orqali ro'yxatdan o'ting.")
         return
@@ -138,13 +127,13 @@ async def show_order_history(message: Message, database_path: Path) -> None:
 
 @router.callback_query(F.data.startswith("history:page:"))
 async def show_order_history_page(callback: CallbackQuery, database_path: Path) -> None:
-    customer = get_customer_by_telegram(database_path, callback.from_user.id)
-    if customer is None or callback.data is None or not isinstance(callback.message, Message):
+    profile = get_customer_by_telegram(database_path, callback.from_user.id)
+    if profile is None or callback.data is None or not isinstance(callback.message, Message):
         await callback.answer("Avval /start orqali ro'yxatdan o'ting.", show_alert=True)
         return
-    russian = customer.get("language") == "ru"
+    russian = profile.get("language") == "ru"
     page = max(0, int(callback.data.rsplit(":", 1)[-1]))
-    orders = list_customer_orders(database_path, cast(int, customer["id"]), page)
+    orders = list_customer_orders(database_path, cast(int, profile["id"]), page)
     rows = [[InlineKeyboardButton(
         text=f"#{order['order_id']} · {format_price(cast(int, order['total']))} so'm · {_status_label(str(order['status']), 'ru' if russian else 'uz')}",
         callback_data=f"history:show:{order['order_id']}",
@@ -162,27 +151,20 @@ async def show_order_history_page(callback: CallbackQuery, database_path: Path) 
 
 @router.callback_query(F.data.startswith("history:show:"))
 async def show_order_detail(callback: CallbackQuery, database_path: Path) -> None:
-    customer = get_customer_by_telegram(database_path, callback.from_user.id)
+    profile = get_customer_by_telegram(database_path, callback.from_user.id)
     order_id = (callback.data or "").rsplit(":", 1)[-1]
-    order = get_customer_order(database_path, cast(int, customer["id"]), order_id) if customer else None
+    order = get_customer_order(database_path, cast(int, profile["id"]), order_id) if profile else None
     if order is None or not isinstance(callback.message, Message):
         await callback.answer("Buyurtma topilmadi.", show_alert=True)
         return
-    russian = customer.get("language") == "ru" if customer else False
+    russian = profile.get("language") == "ru" if profile else False
     try:
         parsed_items = json.loads(str(order["items_json"]))
     except (TypeError, json.JSONDecodeError):
         parsed_items = []
     items = cast(list[dict[str, Any]], parsed_items) if isinstance(parsed_items, list) else []
     lines = [f"• {html.escape(str(item['name']))} × {int(item['quantity'])} — {format_price(int(item['unit_price']) * int(item['quantity']))} so'm" for item in items]
-    body = [
-        f"<b>Buyurtma #{html.escape(order_id)}</b>",
-        f"{'Дата' if russian else 'Sana'}: {html.escape(str(order['created_at']))}",
-        f"{'Статус' if russian else 'Holati'}: {_status_label(str(order['status']), 'ru' if russian else 'uz')}",
-        f"{'Оплата' if russian else 'To\'lov'}: {str(order['payment_method'])} · {str(order['payment_status'])}",
-        f"{'Телефон' if russian else 'Telefon'}: {html.escape(str(order['order_phone']))}",
-        f"{'Получение' if russian else 'Turi'}: {'Доставка' if russian and order['fulfillment'] == 'delivery' else 'Самовывоз' if russian else 'Yetkazib berish' if order['fulfillment'] == 'delivery' else 'Olib ketish'}",
-    ]
+    body = [f"<b>{'Заказ' if russian else 'Buyurtma'} #{html.escape(order_id)}</b>", f"{'Дата' if russian else 'Sana'}: {html.escape(str(order['created_at']))}", f"{'Статус' if russian else 'Holati'}: {_status_label(str(order['status']), 'ru' if russian else 'uz')}", f"{'Оплата' if russian else 'To\'lov'}: {str(order['payment_method'])} · {str(order['payment_status'])}", f"{'Телефон' if russian else 'Telefon'}: {html.escape(str(order['order_phone']))}", f"{'Получение' if russian else 'Turi'}: {'Доставка' if russian and order['fulfillment'] == 'delivery' else 'Самовывоз' if russian else 'Yetkazib berish' if order['fulfillment'] == 'delivery' else 'Olib ketish'}"]
     if order["address"]:
         body.append(f"{'Адрес' if russian else 'Manzil'}: {html.escape(str(order['address']))}")
     if order["note"]:
@@ -196,8 +178,8 @@ async def show_order_detail(callback: CallbackQuery, database_path: Path) -> Non
 
 @router.message(F.text == "⚙️ Mahsulotlar")
 async def open_admin_panel(message: Message, database_path: Path) -> None:
-    customer = message.from_user
-    if customer is None or not is_admin(database_path, customer.id):
+    user = message.from_user
+    if user is None or not is_admin(database_path, user.id):
         await message.answer("Bu bo'lim faqat admin uchun.")
         return
     await message.answer("Mahsulotlarni boshqarish:", reply_markup=_admin_menu())
@@ -327,7 +309,6 @@ async def add_product_photo(message: Message, state: FSMContext, database_path: 
         return
     data = await state.get_data()
     await state.update_data(photo_file_id=message.photo[-1].file_id)
-    await state.set_state(AddProductState.photo)
     await message.answer_photo(
         photo=message.photo[-1].file_id,
         caption=f"<b>{html.escape(str(data['name']))}</b> · {format_price(int(data['price']))} so'm\n{html.escape(str(data['description']))}",
@@ -352,7 +333,7 @@ async def confirm_add_product(callback: CallbackQuery, state: FSMContext, databa
     await state.clear()
     await callback.answer("Mahsulot qo'shildi.")
     if isinstance(callback.message, Message):
-        await callback.message.edit_text("Mahsulot qo'shildi.", reply_markup=_admin_menu())
+        await callback.message.answer("Mahsulot qo'shildi.", reply_markup=_admin_menu())
 
 
 @router.callback_query(F.data.regexp(r"^admin:edit:\d+$"))
@@ -457,12 +438,11 @@ async def receive_product_field(message: Message, state: FSMContext, database_pa
         return
     data = await state.get_data()
     field = str(data.get("field", ""))
-    value: str | int
     if field == "photo_file_id":
         if not message.photo:
             await message.answer("Telegram orqali rasm yuboring.")
             return
-        value = message.photo[-1].file_id
+        value: str | int = message.photo[-1].file_id
     else:
         text = (message.text or "").strip()
         if field == "name" and not 1 <= len(text) <= 100:

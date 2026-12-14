@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sqlite3
+import urllib.request
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,14 +11,14 @@ from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from google.auth.transport.requests import AuthorizedSession
-from google.oauth2.service_account import Credentials
+from bot.order_store import ensure_schema, payment_label
 
 SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 TASHKENT = ZoneInfo("Asia/Tashkent")
 logger = logging.getLogger(__name__)
 _sync_lock = asyncio.Lock()
+_warned_missing_credentials = False
 REPORT_HEADERS = {
     "Kunlik hisobot": [
         "Buyurtma ID",
@@ -25,6 +26,7 @@ REPORT_HEADERS = {
         "Narxi (so'm)",
         "Mijoz ismi",
         "Telefon raqami",
+        "To'lov",
     ],
     "Haftalik hisobot": [
         "Buyurtma ID",
@@ -33,6 +35,7 @@ REPORT_HEADERS = {
         "Narxi (so'm)",
         "Mijoz ismi",
         "Telefon raqami",
+        "To'lov",
     ],
     "Oylik hisobot": [
         "Buyurtma ID",
@@ -41,6 +44,7 @@ REPORT_HEADERS = {
         "Narxi (so'm)",
         "Mijoz ismi",
         "Telefon raqami",
+        "To'lov",
     ],
 }
 
@@ -56,7 +60,18 @@ def build_report_rows(order: dict[str, Any]) -> dict[str, list[str | int]]:
     week = created_at.isocalendar()
     order_id = str(order["order_id"])
     timestamp = created_at.strftime("%d.%m.%Y %H:%M:%S")
-    common = [order_id, timestamp, int(order["total"]), order["customer_name"], order["phone"]]
+    label = payment_label(
+        order.get("payment_method", "on_receipt"),
+        order.get("payment_status", "unpaid"),
+    )
+    common = [
+        order_id,
+        timestamp,
+        int(order["total"]),
+        order["customer_name"],
+        order["phone"],
+        label,
+    ]
     return {
         "Kunlik hisobot": common,
         "Haftalik hisobot": [order_id, f"{week.year}-W{week.week:02d}", *common[1:]],
@@ -64,9 +79,10 @@ def build_report_rows(order: dict[str, Any]) -> dict[str, list[str | int]]:
     }
 
 
-def _create_session(
-    service_account_json: str, credentials_path: str
-) -> AuthorizedSession:
+def _create_session(service_account_json: str, credentials_path: str) -> Any:
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+
     try:
         if service_account_json:
             service_account_info = json.loads(service_account_json)
@@ -145,8 +161,7 @@ def _ensure_report_tabs(session: Any, spreadsheet_id: str) -> None:
 
 
 def _range_path(title: str) -> str:
-    last_column = chr(ord("A") + len(REPORT_HEADERS[title]) - 1)
-    cell_range = f"'{title}'!A:{last_column}"
+    cell_range = f"'{title}'!A:F"
     return f"/values/{quote(cell_range, safe='')}"
 
 
@@ -159,15 +174,90 @@ def _append_row(
         "POST",
         f"{_range_path(title)}:append",
         payload={"values": [row]},
-        params={"valueInputOption": "USER_ENTERED", "insertDataOption": "INSERT_ROWS"},
+        params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
     )
 
 
-def _mark_synced(database_path: Path, order_id: str) -> None:
+def _mark_synced(database_path: Path, order_id: str, label: str) -> None:
     with closing(sqlite3.connect(database_path)) as connection, connection:
         connection.execute(
-            "UPDATE orders SET sheet_synced = 1 WHERE order_id = ?", (order_id,)
+            "UPDATE orders SET sheet_synced = 1, sheet_payment = ? WHERE order_id = ?",
+            (label, order_id),
         )
+
+
+def _column_letter(index: int) -> str:
+    return chr(ord("A") + index)
+
+
+def _update_cell(
+    session: Any, spreadsheet_id: str, title: str, cell: str, value: str
+) -> None:
+    cell_range = quote(f"'{title}'!{cell}", safe="")
+    _request(
+        session,
+        spreadsheet_id,
+        "PUT",
+        f"/values/{cell_range}",
+        payload={"values": [[value]]},
+        params={"valueInputOption": "RAW"},
+    )
+
+
+def _pending_orders(database_path: Path) -> list[dict[str, Any]]:
+    """Orders never written to the report, or whose payment label changed since."""
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        connection.row_factory = sqlite3.Row
+        candidates = [dict(row) for row in connection.execute(
+            "SELECT order_id, customer_name, phone, total, created_at, "
+            "payment_method, payment_status, sheet_synced, sheet_payment "
+            "FROM orders WHERE sheet_synced = 0 OR payment_method = 'click' "
+            "ORDER BY created_at, order_id"
+        )]
+    return [
+        order for order in candidates
+        if not order["sheet_synced"]
+        or order["sheet_payment"]
+        != payment_label(order["payment_method"], order["payment_status"])
+    ]
+
+
+def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """POST JSON to an Apps Script web app (it answers via a 302 -> GET redirect)."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def sync_pending_orders_webhook(
+    database_path: Path, url: str, secret: str, post: Any = None
+) -> int:
+    """Key-less mode: send each order to the Google Apps Script bound to the sheet."""
+    if not url:
+        return 0
+    send = post or _post_json
+    synced = 0
+    for order in _pending_orders(database_path):
+        items = [
+            {"tab": title, "headers": REPORT_HEADERS[title], "row": row}
+            for title, row in build_report_rows(order).items()
+        ]
+        result = send(url, {"secret": secret, "items": items})
+        if not result.get("ok"):
+            raise RuntimeError(f"Apps Script xatosi: {result.get('error', result)}")
+        _mark_synced(
+            database_path,
+            str(order["order_id"]),
+            payment_label(order["payment_method"], order["payment_status"]),
+        )
+        synced += 1
+    return synced
 
 
 def sync_pending_orders(
@@ -177,64 +267,79 @@ def sync_pending_orders(
     credentials_path: str = "",
     session: Any | None = None,
 ) -> int:
+    """Write new orders to all three report tabs and refresh changed payment labels."""
     if not spreadsheet_id:
         return 0
-    with closing(sqlite3.connect(database_path)) as connection, connection:
-        connection.row_factory = sqlite3.Row
-        pending = [dict(row) for row in connection.execute(
-            "SELECT order_id, customer_name, phone, total, created_at "
-            "FROM orders WHERE sheet_synced = 0 ORDER BY created_at, order_id"
-        )]
+    pending = _pending_orders(database_path)
     if not pending:
         return 0
 
     active_session = session or _create_session(service_account_json, credentials_path)
     _ensure_report_tabs(active_session, spreadsheet_id)
-    existing_ids: dict[str, set[str]] = {}
+    row_numbers: dict[str, dict[str, int]] = {}
     for title, headers in REPORT_HEADERS.items():
         values = _request(
-            active_session,
-            spreadsheet_id,
-            "GET",
-            _range_path(title),
+            active_session, spreadsheet_id, "GET", _range_path(title)
         ).get("values", [])
         if not values:
             _append_row(active_session, spreadsheet_id, title, headers)
             values = [headers]
-        existing_ids[title] = {
-            str(row[0]) for row in values[1:] if row and row[0]
+        elif list(values[0]) != headers:
+            _update_cell(
+                active_session, spreadsheet_id, title,
+                f"{_column_letter(len(headers) - 1)}1", headers[-1],
+            )
+        row_numbers[title] = {
+            str(row[0]): number
+            for number, row in enumerate(values, start=1)
+            if number > 1 and row and row[0]
         }
 
     synced = 0
     for order in pending:
-        rows = build_report_rows(order)
-        for title, row in rows.items():
-            order_id = str(order["order_id"])
-            if order_id not in existing_ids[title]:
+        order_id = str(order["order_id"])
+        label = payment_label(order["payment_method"], order["payment_status"])
+        for title, row in build_report_rows(order).items():
+            known_row = row_numbers[title].get(order_id)
+            if known_row is None:
                 _append_row(active_session, spreadsheet_id, title, row)
-                existing_ids[title].add(order_id)
-        _mark_synced(database_path, str(order["order_id"]))
+                row_numbers[title][order_id] = -1
+            elif known_row > 0:
+                column = _column_letter(len(REPORT_HEADERS[title]) - 1)
+                _update_cell(
+                    active_session, spreadsheet_id, title,
+                    f"{column}{known_row}", label,
+                )
+        _mark_synced(database_path, order_id, label)
         synced += 1
     return synced
 
 
 async def sync_order_reports(database_path: Path) -> int:
+    webhook_url = os.getenv("SHEET_WEBHOOK_URL", "").strip()
     spreadsheet_id = os.getenv("SHEET_ID", "").strip()
-    if not spreadsheet_id:
-        return 0
     service_account_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
     credentials_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
-    if not service_account_json and not credentials_path:
+    if webhook_url:
+        secret = os.getenv("SHEET_WEBHOOK_SECRET", "").strip()
+        job: Any = (sync_pending_orders_webhook, database_path, webhook_url, secret)
+    elif spreadsheet_id and (service_account_json or credentials_path):
+        job = (
+            sync_pending_orders, database_path, spreadsheet_id,
+            service_account_json, credentials_path,
+        )
+    else:
+        global _warned_missing_credentials
+        if not _warned_missing_credentials:
+            _warned_missing_credentials = True
+            logger.warning(
+                "Excel hisoboti sozlanmagan (SHEET_WEBHOOK_URL yoki service account yo'q). "
+                "Buyurtmalar Google Sheet'ga YOZILMAYAPTI."
+            )
         return 0
     async with _sync_lock:
         try:
-            return await asyncio.to_thread(
-                sync_pending_orders,
-                database_path,
-                spreadsheet_id,
-                service_account_json,
-                credentials_path,
-            )
+            return await asyncio.to_thread(*job)
         except Exception:
             logger.exception(
                 "Google Sheets hisobotiga buyurtma yozilmadi; keyin qayta uriniladi"

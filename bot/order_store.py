@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bot.catalog import PRODUCTS
@@ -17,32 +17,50 @@ from bot.orders import Order, format_price
 TENANT_ID = os.getenv("TENANT_ID", "default").strip() or "default"
 
 
+class PaymentStatusOrder(TypedDict):
+    order_id: str
+    telegram_id: int
+    total: int
+    payment_status: str
+
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS orders (
+    order_id TEXT PRIMARY KEY,
+    telegram_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    fulfillment TEXT NOT NULL,
+    address TEXT NOT NULL,
+    note TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    sheet_synced INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)"""
+MIGRATIONS = {
+    "sheet_synced": "INTEGER NOT NULL DEFAULT 0",
+    "payment_method": "TEXT NOT NULL DEFAULT 'on_receipt'",
+    "payment_status": "TEXT NOT NULL DEFAULT 'unpaid'",
+    "sheet_payment": "TEXT NOT NULL DEFAULT ''",
+}
+
+
 def ensure_schema(connection: sqlite3.Connection) -> None:
-    connection.execute(
-        """CREATE TABLE IF NOT EXISTS orders (
-            order_id TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL,
-            username TEXT NOT NULL, customer_name TEXT NOT NULL, phone TEXT NOT NULL,
-            fulfillment TEXT NOT NULL, address TEXT NOT NULL, note TEXT NOT NULL,
-            items_json TEXT NOT NULL, total INTEGER NOT NULL,
-            sheet_synced INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )"""
-    )
+    connection.execute(SCHEMA)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(orders)")}
     migrations = {
+        **MIGRATIONS,
         "user_id": "INTEGER",
         "order_phone": "TEXT NOT NULL DEFAULT ''",
         "status": "TEXT NOT NULL DEFAULT 'new'",
         "tenant_id": "TEXT NOT NULL DEFAULT 'default'",
         "idempotency_key": "TEXT",
-        "sheet_synced": "INTEGER NOT NULL DEFAULT 0",
-        "payment_method": "TEXT NOT NULL DEFAULT 'on_receipt'",
-        "payment_status": "TEXT NOT NULL DEFAULT 'unpaid'",
         "lat": "REAL",
         "lng": "REAL",
         "courier_id": "INTEGER",
         "loyalty_reward": "INTEGER NOT NULL DEFAULT 0",
     }
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(orders)")}
     for column, definition in migrations.items():
         if column not in columns:
             connection.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
@@ -55,10 +73,8 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
     )
     connection.executescript(
         """CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            tenant_id TEXT NOT NULL,
-            phone TEXT NOT NULL,
-            name TEXT NOT NULL DEFAULT '',
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL,
+            phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
             role TEXT NOT NULL DEFAULT 'customer',
             language TEXT NOT NULL DEFAULT 'uz',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -67,21 +83,15 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS telegram_links (
             telegram_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            tenant_id TEXT NOT NULL,
-            linked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            tenant_id TEXT NOT NULL, linked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(tenant_id, telegram_id)
         );
         CREATE TABLE IF NOT EXISTS products (
-            tenant_id TEXT NOT NULL,
-            product_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            price INTEGER NOT NULL CHECK(price > 0),
-            description TEXT NOT NULL DEFAULT '',
-            photo_file_id TEXT NOT NULL DEFAULT '',
-            is_active INTEGER NOT NULL DEFAULT 1,
+            tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL,
+            price INTEGER NOT NULL CHECK(price > 0), description TEXT NOT NULL DEFAULT '',
+            photo_file_id TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1,
             is_available INTEGER NOT NULL DEFAULT 1,
-            created_by INTEGER,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(tenant_id, product_id)
         );
@@ -120,9 +130,6 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             UNIQUE(tenant_id, order_id)
         );"""
     )
-    connection.execute(
-        "CREATE TABLE IF NOT EXISTS app_migrations (migration_id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-    )
     user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
     if "language" not in user_columns:
         connection.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'uz'")
@@ -139,24 +146,6 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         "INSERT OR IGNORE INTO products (tenant_id, product_id, name, price, description, photo_file_id) VALUES (?, ?, ?, ?, ?, ?)",
         catalog_rows,
     )
-    catalog_migration = "somsa_catalog_restore_v2"
-    migration_applied = connection.execute(
-        "SELECT 1 FROM app_migrations WHERE migration_id = ?",
-        (catalog_migration,),
-    ).fetchone()
-    if migration_applied is None:
-        connection.execute(
-            "UPDATE products SET is_active = 1 WHERE tenant_id = ? AND created_by IS NULL AND product_id IN ('go-shtli', 'tandir', 'tovuqli', 'qovoqli', 'kartoshkali', 'kokatli')",
-            (TENANT_ID,),
-        )
-        connection.execute(
-            "UPDATE products SET is_active = 0 WHERE tenant_id = ? AND created_by IS NULL AND product_id IN ('espresso', 'americano', 'cappuccino', 'latte', 'iced-latte', 'raf')",
-            (TENANT_ID,),
-        )
-        connection.execute(
-            "INSERT INTO app_migrations (migration_id) VALUES (?)",
-            (catalog_migration,),
-        )
     connection.executemany(
         "UPDATE products SET description = CASE WHEN description = '' THEN ? ELSE description END, photo_file_id = CASE WHEN photo_file_id = '' THEN ? ELSE photo_file_id END WHERE tenant_id = ? AND product_id = ? AND created_by IS NULL",
         [(row[4], row[5], TENANT_ID, row[1]) for row in catalog_rows],
@@ -181,9 +170,7 @@ def get_customer_by_telegram(database_path: Path, telegram_id: int) -> dict[str,
         ensure_schema(connection)
         connection.row_factory = sqlite3.Row
         row = connection.execute(
-            """SELECT u.id, u.phone, u.name, u.role, u.language FROM users u
-               JOIN telegram_links l ON l.user_id = u.id
-               WHERE l.telegram_id = ? AND l.tenant_id = ?""",
+            "SELECT u.id, u.phone, u.name, u.role, u.language FROM users u JOIN telegram_links l ON l.user_id = u.id WHERE l.telegram_id = ? AND l.tenant_id = ?",
             (telegram_id, TENANT_ID),
         ).fetchone()
         return dict(row) if row else None
@@ -195,22 +182,18 @@ def link_customer_phone(database_path: Path, telegram_id: int, phone: str) -> di
         ensure_schema(connection)
         connection.row_factory = sqlite3.Row
         row = connection.execute(
-            "SELECT id, phone, name, role FROM users WHERE tenant_id = ? AND phone = ?",
-            (TENANT_ID, phone),
+            "SELECT id, name, role FROM users WHERE tenant_id = ? AND phone = ?", (TENANT_ID, phone)
         ).fetchone()
         if row is None:
             role = "admin" if str(telegram_id) in _admin_ids() else "customer"
-            cursor = connection.execute(
+            inserted_id = connection.execute(
                 "INSERT INTO users (tenant_id, phone, role) VALUES (?, ?, ?)",
                 (TENANT_ID, phone, role),
-            )
-            user_id = cursor.lastrowid
-            if user_id is None:
-                raise sqlite3.DatabaseError("Customer ID was not generated.")
+            ).lastrowid
+            user_id = cast(int, inserted_id)
             name = ""
         else:
-            user_id = int(row["id"])
-            name = str(row["name"])
+            user_id, name = int(row["id"]), str(row["name"])
         connection.execute(
             "DELETE FROM telegram_links WHERE tenant_id = ? AND (user_id = ? OR telegram_id = ?)",
             (TENANT_ID, user_id, telegram_id),
@@ -234,9 +217,7 @@ def link_customer_phone(database_path: Path, telegram_id: int, phone: str) -> di
                     "UPDATE orders SET user_id = ?, order_phone = ? WHERE order_id = ?",
                     (user_id, normalized, order_id),
                 )
-        role = "admin" if str(telegram_id) in _admin_ids() else (
-            str(row["role"]) if row else "customer"
-        )
+        role = "admin" if str(telegram_id) in _admin_ids() else (str(row["role"]) if row else "customer")
         return {"id": user_id, "phone": phone, "name": name, "role": role}
 
 
@@ -244,84 +225,9 @@ def set_customer_name(database_path: Path, telegram_id: int, name: str) -> None:
     with closing(sqlite3.connect(database_path)) as connection, connection:
         ensure_schema(connection)
         connection.execute(
-            """UPDATE users SET name = ? WHERE id = (
-                 SELECT user_id FROM telegram_links WHERE telegram_id = ? AND tenant_id = ?
-               )""",
+            "UPDATE users SET name = ? WHERE id = (SELECT user_id FROM telegram_links WHERE telegram_id = ? AND tenant_id = ?)",
             (name, telegram_id, TENANT_ID),
         )
-
-
-def register_customer_from_webapp(
-    database_path: Path, telegram_id: int, phone: str, name: str
-) -> dict[str, object] | None:
-    clean_name = name.strip()
-    if not clean_name or len(clean_name) > 100:
-        return None
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(database_path)) as connection:
-        ensure_schema(connection)
-        connection.commit()
-        connection.row_factory = sqlite3.Row
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            linked = connection.execute(
-                "SELECT u.id, u.phone, u.name, u.role, u.language FROM users u JOIN telegram_links l ON l.user_id = u.id WHERE l.telegram_id = ? AND l.tenant_id = ?",
-                (telegram_id, TENANT_ID),
-            ).fetchone()
-            if linked:
-                if not str(linked["name"]).strip():
-                    connection.execute(
-                        "UPDATE users SET name = ? WHERE id = ?",
-                        (clean_name, linked["id"]),
-                    )
-                connection.commit()
-                profile = dict(linked)
-                profile["name"] = str(linked["name"]).strip() or clean_name
-                return profile
-
-            user = connection.execute(
-                "SELECT id, role FROM users WHERE tenant_id = ? AND phone = ?",
-                (TENANT_ID, phone),
-            ).fetchone()
-            if user:
-                owner = connection.execute(
-                    "SELECT 1 FROM telegram_links WHERE tenant_id = ? AND user_id = ? LIMIT 1",
-                    (TENANT_ID, user["id"]),
-                ).fetchone()
-                if owner:
-                    connection.rollback()
-                    return None
-                user_id = int(user["id"])
-                role = str(user["role"])
-                connection.execute(
-                    "UPDATE users SET name = ? WHERE id = ?",
-                    (clean_name, user_id),
-                )
-            else:
-                role = "admin" if str(telegram_id) in _admin_ids() else "customer"
-                cursor = connection.execute(
-                    "INSERT INTO users (tenant_id, phone, name, role) VALUES (?, ?, ?, ?)",
-                    (TENANT_ID, phone, clean_name, role),
-                )
-                inserted_id = cursor.lastrowid
-                if inserted_id is None:
-                    raise sqlite3.DatabaseError("Customer ID was not generated.")
-                user_id = int(inserted_id)
-            connection.execute(
-                "INSERT INTO telegram_links (telegram_id, user_id, tenant_id) VALUES (?, ?, ?)",
-                (telegram_id, user_id, TENANT_ID),
-            )
-            connection.commit()
-            return {
-                "id": user_id,
-                "phone": phone,
-                "name": clean_name,
-                "role": role,
-                "language": "uz",
-            }
-        except Exception:
-            connection.rollback()
-            raise
 
 
 def set_customer_language(database_path: Path, telegram_id: int, language: str) -> bool:
@@ -370,10 +276,9 @@ def get_products(
             query += " AND is_active = 1"
         if available_only:
             query += " AND is_available = 1"
-        rows = connection.execute(query + " ORDER BY created_at, product_id", (TENANT_ID,))
         return {
             str(row[0]): {"name": str(row[1]), "price": int(row[2]), "description": str(row[3]), "photo_file_id": str(row[4]), "is_available": bool(row[5])}
-            for row in rows
+            for row in connection.execute(query + " ORDER BY created_at, product_id", (TENANT_ID,))
         }
 
 
@@ -382,8 +287,7 @@ def create_product(database_path: Path, name: str, price: int, description: str,
     with closing(sqlite3.connect(database_path)) as connection, connection:
         ensure_schema(connection)
         connection.execute(
-            """INSERT INTO products (tenant_id, product_id, name, price, description, photo_file_id, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            "INSERT INTO products (tenant_id, product_id, name, price, description, photo_file_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (TENANT_ID, product_id, name, price, description, photo_file_id, created_by),
         )
     return product_id
@@ -802,10 +706,10 @@ def save_order(
         insert_cursor = connection.execute(
             """INSERT OR IGNORE INTO orders (
                 order_id, telegram_id, username, customer_name, phone,
-                fulfillment, address, note, items_json, total, user_id,
-                order_phone, tenant_id, idempotency_key, payment_method,
-                payment_status, lat, lng
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                fulfillment, address, note, items_json, total, payment_method,
+                    user_id, order_phone, tenant_id, idempotency_key, lat, lng,
+                    courier_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 order_id,
                 telegram_id,
@@ -817,14 +721,14 @@ def save_order(
                 order.note,
                 serialized_items,
                 order.total,
+                order.payment_method,
                 user_id,
                 order.phone,
                 TENANT_ID,
                 idempotency_key,
-                order.payment_method,
-                "unpaid",
                 order.lat,
                 order.lng,
+                None,
             ),
         )
         if idempotency_key:
@@ -863,20 +767,61 @@ def save_order(
     return order_id
 
 
+def set_payment_status(
+    database_path: Path, order_id: str, status: str
+) -> PaymentStatusOrder | None:
+    """Update payment status; return the order row (telegram_id, total, ...) or None."""
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        ensure_schema(connection)
+        connection.row_factory = sqlite3.Row
+        cursor = connection.execute(
+            "UPDATE orders SET payment_status = ? WHERE tenant_id = ? AND order_id = ? AND payment_method = 'click' AND payment_status = 'unpaid' AND status != 'cancelled'",
+            (status, TENANT_ID, order_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = connection.execute(
+            """SELECT o.order_id, COALESCE(l.telegram_id, o.telegram_id) AS telegram_id,
+                    o.total, o.payment_status FROM orders o LEFT JOIN telegram_links l
+                ON l.tenant_id = o.tenant_id AND l.user_id = o.user_id
+               WHERE o.tenant_id = ? AND o.order_id = ?""",
+            (TENANT_ID, order_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "order_id": str(row["order_id"]),
+            "telegram_id": int(row["telegram_id"]),
+            "total": int(row["total"]),
+            "payment_status": str(row["payment_status"]),
+        }
+
+
+PAYMENT_LABELS = {
+    ("on_receipt", "unpaid"): "Qabul qilganda",
+    ("on_receipt", "paid"): "Qabul qilganda (to'langan)",
+    ("click", "unpaid"): "Click - kutilmoqda",
+    ("click", "paid"): "Click - to'langan",
+    ("click", "cancelled"): "Click - bekor qilingan",
+}
+
+
+def payment_label(method: str, status: str) -> str:
+    return PAYMENT_LABELS.get((method, status), f"{method} - {status}")
+
+
 def format_order(order_id: str, order: Order, telegram_id: int) -> str:
     items = "\n".join(
         f"• {html.escape(line.name)} × {line.quantity} = "
         f"{format_price(line.unit_price * line.quantity)} so'm"
         for line in order.lines
     )
+    payment = payment_label(order.payment_method, "unpaid")
     fulfillment = "Yetkazib berish" if order.fulfillment == "delivery" else "Olib ketish"
     try:
         timezone = ZoneInfo(os.getenv("BUSINESS_TIMEZONE", "Asia/Tashkent"))
     except ZoneInfoNotFoundError:
         timezone = ZoneInfo("Asia/Tashkent")
-    payment = {"on_receipt": "Qabul qilganda", "telegram": "Telegram", "click": "Click"}.get(
-        order.payment_method, order.payment_method
-    )
     details = [
         f"🥟 <b>Yangi buyurtma #{order_id}</b>",
         f"Sana/vaqt: {datetime.now(timezone).strftime('%Y-%m-%d %H:%M:%S %Z')}",

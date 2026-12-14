@@ -1,6 +1,5 @@
 import unittest
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, TypedDict, cast
@@ -9,7 +8,6 @@ from unittest.mock import patch
 from bot.catalog import PRODUCTS
 from bot.orders import InvalidOrder, build_order
 from bot.order_store import (
-    TENANT_ID,
     add_courier,
     add_saved_address,
     claim_delivery_order,
@@ -22,7 +20,6 @@ from bot.order_store import (
     get_latest_customer_order,
     get_invoice_order,
     get_products,
-    ensure_schema,
     is_admin,
     is_courier,
     is_loyalty_reward_order,
@@ -35,10 +32,10 @@ from bot.order_store import (
     mark_telegram_payment_paid,
     mark_broadcast_blocked,
     record_onboarding_attempt,
-    register_customer_from_webapp,
     save_order,
     set_product_availability,
     set_customer_language,
+    set_payment_status,
     set_customer_name,
     transition_order_status,
     update_product,
@@ -93,7 +90,7 @@ class BuildOrderTests(unittest.TestCase):
 
     def test_unknown_products_are_rejected(self):
         payload = self.valid_payload()
-        payload["items"] = [{"id": "free-samsa", "quantity": 1}]
+        payload["items"] = [{"id": "free-coffee", "quantity": 1}]
 
         with self.assertRaises(InvalidOrder):
             build_order(payload)
@@ -126,6 +123,23 @@ class BuildOrderTests(unittest.TestCase):
             build_order(payload)
 
 
+class PaymentMethodTests(unittest.TestCase):
+    def payload(self, method):
+        return {"items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+                "phone": "+998 90 123 45 67", "fulfillment": "pickup",
+                "address": "", "note": "", "payment_method": method}
+
+    def test_click_and_cash_are_accepted_and_default_is_cash(self):
+        self.assertEqual(build_order(self.payload("click")).payment_method, "click")
+        payload = self.payload("on_receipt")
+        del payload["payment_method"]
+        self.assertEqual(build_order(payload).payment_method, "on_receipt")
+
+    def test_unknown_payment_method_is_rejected(self):
+        with self.assertRaises(InvalidOrder):
+            build_order(self.payload("bitcoin"))
+
+
 class OrderStoreTests(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = TemporaryDirectory()
@@ -143,26 +157,6 @@ class OrderStoreTests(unittest.TestCase):
             "address": "",
             "note": "",
         })
-
-    def test_catalog_migration_restores_somsa_and_hides_coffee(self):
-        with closing(sqlite3.connect(self.database_path)) as connection, connection:
-            ensure_schema(connection)
-            connection.execute(
-                "DELETE FROM app_migrations WHERE migration_id = 'somsa_catalog_restore_v2'"
-            )
-            connection.execute(
-                "UPDATE products SET is_active = 0 WHERE tenant_id = ? AND product_id = 'go-shtli'",
-                (TENANT_ID,),
-            )
-            connection.execute(
-                "INSERT INTO products (tenant_id, product_id, name, price) VALUES (?, 'latte', 'Latte', 30000)",
-                (TENANT_ID,),
-            )
-
-        products = get_products(self.database_path)
-
-        self.assertIn("go-shtli", products)
-        self.assertNotIn("latte", products)
 
     def test_orders_are_idempotent_and_visible_after_phone_relink(self):
         profile = link_customer_phone(self.database_path, 101, "+998901234567")
@@ -183,24 +177,12 @@ class OrderStoreTests(unittest.TestCase):
         self.assertEqual(len(list_customer_orders(self.database_path, int(profile["id"]))), 1)
         self.assertEqual(get_customer_order(self.database_path, int(profile["id"]), order_id)["total"], 36000)
 
-    def test_webapp_registration_persists_profile_and_rejects_linked_phone_claims(self):
-        profile = register_customer_from_webapp(
-            self.database_path, 12001, "+998901200100", "Said"
-        )
-
-        self.assertEqual(profile["name"], "Said")
-        self.assertEqual(get_customer_by_telegram(self.database_path, 12001)["phone"], "+998901200100")
-        self.assertIsNone(register_customer_from_webapp(
-            self.database_path, 12002, "+998901200100", "Other"
-        ))
-        self.assertEqual(get_customer_by_telegram(self.database_path, 12001)["name"], "Said")
-
     def test_idempotency_key_cannot_be_reused_for_different_order(self):
         profile = link_customer_phone(self.database_path, 102, "+998901234567")
         save_order(self.make_order(), 102, "ali", self.database_path,
                    user_id=int(profile["id"]), idempotency_key="same-key")
         changed_order = build_order({
-            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "items": [{"id": "tandir", "quantity": 1}], "name": "Ali",
             "phone": "+998901234567", "fulfillment": "pickup", "address": "", "note": "",
         })
 
@@ -348,18 +330,6 @@ class OrderStoreTests(unittest.TestCase):
         self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 909, order.total * 100, "UZS", "UZS", 100, "charge-1"))
         self.assertEqual(get_invoice_order(self.database_path, order_id, 909)["payment_status"], "paid")
 
-    def test_cancelled_order_cannot_be_paid(self):
-        profile = link_customer_phone(self.database_path, 919, "+998909090919")
-        order = build_order({
-            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
-            "phone": "+998909090919", "fulfillment": "pickup", "address": "",
-            "note": "", "payment_method": "telegram",
-        })
-        order_id = save_order(order, 919, "ali", self.database_path, user_id=int(profile["id"]))
-        transition_order_status(self.database_path, order_id, "cancelled")
-
-        self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 919, order.total * 100, "UZS", "UZS", 100, "cancelled-charge"))
-
     def test_saved_addresses_are_tenant_and_user_scoped(self):
         profile = link_customer_phone(self.database_path, 111, "+998901111111")
         user_id = int(profile["id"])
@@ -376,6 +346,31 @@ class OrderStoreTests(unittest.TestCase):
             self.assertTrue(is_admin(self.database_path, 900))
             self.assertTrue(is_admin(self.database_path, 901))
             self.assertFalse(is_admin(self.database_path, 902))
+
+    def test_click_admin_confirmation_is_idempotent(self):
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998901234567", "fulfillment": "pickup", "address": "",
+            "note": "", "payment_method": "click",
+        })
+        order_id = save_order(order, 121, "ali", self.database_path)
+
+        confirmed = set_payment_status(self.database_path, order_id, "paid")
+
+        self.assertEqual(confirmed["payment_status"], "paid")
+        self.assertIsNone(set_payment_status(self.database_path, order_id, "paid"))
+
+    def test_cancelled_order_cannot_be_paid(self):
+        profile = link_customer_phone(self.database_path, 919, "+998909090919")
+        order = build_order({
+            "items": [{"id": "go-shtli", "quantity": 1}], "name": "Ali",
+            "phone": "+998909090919", "fulfillment": "pickup", "address": "",
+            "note": "", "payment_method": "telegram",
+        })
+        order_id = save_order(order, 919, "ali", self.database_path, user_id=int(profile["id"]))
+        transition_order_status(self.database_path, order_id, "cancelled")
+
+        self.assertIsNone(mark_telegram_payment_paid(self.database_path, order_id, 919, order.total * 100, "UZS", "UZS", 100, "cancelled-charge"))
 
 
 if __name__ == "__main__":

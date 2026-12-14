@@ -1,12 +1,13 @@
 const DEFAULT_PRODUCTS = [
-  { id: "go-shtli", name: "Go‘shtli somsa", category: "meat", label: "GO‘SHTLI", price: 18000, description: "Mol go‘shti va piyozli klassik somsa. Tandirda pishgan.", image: "/assets/somsa.svg" },
-  { id: "tandir", name: "Tandir somsa", category: "meat", label: "KO‘P TANLANADI", price: 22000, description: "Qo‘y go‘shti va dumba bilan, qatlama tandir somsa.", image: "/assets/somsa.svg" },
-  { id: "tovuqli", name: "Tovuqli somsa", category: "meat", label: "GO‘SHTLI", price: 16000, description: "Tovuq go‘shti, piyoz va ziravorlar bilan yengil somsa.", image: "/assets/somsa.svg" },
-  { id: "qovoqli", name: "Qovoqli somsa", category: "veg", label: "SABZAVOTLI", price: 14000, description: "Shirin qovoq va piyozli, yumshoq somsa.", image: "/assets/somsa.svg" },
-  { id: "kartoshkali", name: "Kartoshkali somsa", category: "veg", label: "SABZAVOTLI", price: 12000, description: "Kartoshka, piyoz va qora murch bilan.", image: "/assets/somsa.svg" },
-  { id: "kokatli", name: "Ko‘katli somsa", category: "veg", label: "SABZAVOTLI", price: 12000, description: "Yangi ko‘katlar va piyozli yengil somsa.", image: "/assets/somsa.svg" },
+  { id: "go-shtli", name: "Go'shtli somsa", category: "meat", label: "KO‘P TANLANADI", price: 18000, description: "Yupqa xamir, shirali go'sht va piyoz.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
+  { id: "tandir", name: "Tandir somsa", category: "meat", label: "TANDIRDAN", price: 24000, description: "Tandirda qizarib pishgan, to‘yimli somsa.", image: "https://images.unsplash.com/photo-1601050690117-94f5f6fa8bd7?auto=format&fit=crop&w=700&q=85" },
+  { id: "tovuqli", name: "Tovuqli somsa", category: "chicken", label: "YENGIL", price: 17000, description: "Tovuq go'shti, piyoz va mayin ziravorlar.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
+  { id: "qovoqli", name: "Qovoqli somsa", category: "vegetarian", label: "SABZAVOTLI", price: 14000, description: "Qovoq va piyozli xushbo'y to'ldirma.", image: "https://images.unsplash.com/photo-1601050690117-94f5f6fa8bd7?auto=format&fit=crop&w=700&q=85" },
+  { id: "kartoshkali", name: "Kartoshkali somsa", category: "vegetarian", label: "SABZAVOTLI", price: 13000, description: "Kartoshka, piyoz va uy ziravorlari.", image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=700&q=85" },
+  { id: "kokatli", name: "Ko'katli somsa", category: "vegetarian", label: "KO‘KATLAR BILAN", price: 15000, description: "Yangi ko'katlar solingan yengil somsa.", image: "https://images.unsplash.com/photo-1601050690117-94f5f6fa8bd7?auto=format&fit=crop&w=700&q=85" },
 ];
 let PRODUCTS = DEFAULT_PRODUCTS;
+
 
 const localeConfig = window.APP_LOCALES;
 const localeOptions = new Map(localeConfig.locales.map((locale) => [locale.id, locale]));
@@ -26,7 +27,7 @@ let currentLocale = initialLocale();
 const currentLocaleInfo = () => localeOptions.get(currentLocale) || localeOptions.get("uz");
 const currentStrings = () => localeConfig.strings[currentLocale] || localeConfig.strings.uz;
 const t = (key, values = {}) => {
-  let text = currentStrings()[key] ?? localeConfig.strings.uz[key] ?? key;
+  const text = currentStrings()[key] ?? localeConfig.strings.uz[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 };
 const profileChoiceCopy = {
@@ -55,22 +56,25 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[character]));
 const money = (amount) => `${new Intl.NumberFormat(currentLocaleInfo().number).format(amount)} ${currentLocaleInfo().currency}`;
-const grid = document.querySelector("#product-grid");
-const cartBar = document.querySelector("#cart-bar");
-const overlay = document.querySelector("#overlay");
-const form = document.querySelector("#checkout-form");
-const profileChoice = document.querySelector("#profile-choice");
-const profileFields = document.querySelector("#customer-fields");
-const savedProfileSummary = document.querySelector("#saved-profile-summary");
-const telegramPaymentChoice = document.querySelector("#telegram-choice");
-const themeToggle = document.querySelector("#theme-toggle");
-const languageTrigger = document.querySelector("#language-trigger");
-const languageMenu = document.querySelector("#language-menu");
-const cart = loadCart();
-const telegramWebApp = window.Telegram?.WebApp;
+const $ = (selector, root = document) => root.querySelector(selector);
+const tg = window.Telegram?.WebApp;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const grid = $("#product-grid");
+const cartBar = $("#cart-bar");
+const overlay = $("#overlay");
+const sheet = $("#sheet");
+const form = $("#checkout-form");
+const profileChoice = $("#profile-choice");
+const profileFields = $("#customer-fields");
+const savedProfileSummary = $("#saved-profile-summary");
+const cart = loadCart();
+const themeToggle = $("#theme-toggle");
+const languageTrigger = $("#language-trigger");
+const languageMenu = $("#language-menu");
 let toastTimer;
-let closeTimer;
+let clickEnabled = false;
+let telegramPaymentEnabled = false;
+let lastOrderResult = null;
 let checkoutIdempotencyKey = null;
 let checkoutFingerprint = "";
 try {
@@ -78,10 +82,12 @@ try {
   checkoutFingerprint = sessionStorage.getItem("somsa-checkout-fingerprint") || "";
 } catch { /* storage may be unavailable */ }
 
+/* ---------- Icon morphing: every icon is two strokes, so one melts into another ---------- */
 const ICONS = {
-  plus: [[12, 5, 12, 19], [5, 12, 19, 12]],
+  plus:  [[12, 5, 12, 19], [5, 12, 19, 12]],
   minus: [[9, 12, 15, 12], [5, 12, 19, 12]],
   check: [[5, 12.5, 10, 17.5], [10, 17.5, 19.5, 7]],
+  x:     [[6, 6, 18, 18], [18, 6, 6, 18]],
 };
 const MORPH_MS = 90;
 
@@ -98,33 +104,30 @@ function idempotencyKeyFor(payload) {
   return checkoutIdempotencyKey;
 }
 
-function drawIcon(svg, coordinates) {
-  svg.querySelectorAll("path").forEach((path, index) => {
-    const [x1, y1, x2, y2] = coordinates[index];
+function drawIcon(svg, coords) {
+  svg.querySelectorAll("path").forEach((path, i) => {
+    const [x1, y1, x2, y2] = coords[i];
     path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
   });
-  svg._coordinates = coordinates;
+  svg._coords = coords;
 }
 
 function setIcon(svg, name, animate = true) {
   const target = ICONS[name];
   if (!svg || !target) return;
-  const from = svg._coordinates;
-  cancelAnimationFrame(svg._animationFrame);
+  svg.dataset.icon = name;
+  const from = svg._coords;
+  cancelAnimationFrame(svg._raf);
   if (!from || !animate || reduceMotion) return drawIcon(svg, target);
   const start = performance.now();
   const step = (now) => {
-    const progress = Math.min((now - start) / MORPH_MS, 1);
-    const eased = 1 - (1 - progress) ** 3;
-    drawIcon(svg, target.map((segment, index) => segment.map(
-      (value, point) => from[index][point] + (value - from[index][point]) * eased,
-    )));
-    if (progress < 1) svg._animationFrame = requestAnimationFrame(step);
+    const t = Math.min((now - start) / MORPH_MS, 1);
+    const e = 1 - (1 - t) ** 3;
+    drawIcon(svg, target.map((seg, i) => seg.map((v, k) => from[i][k] + (v - from[i][k]) * e)));
+    if (t < 1) svg._raf = requestAnimationFrame(step);
   };
-  svg._animationFrame = requestAnimationFrame(step);
+  svg._raf = requestAnimationFrame(step);
 }
-
-const iconSvg = (name) => `<svg class="ico" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true"><path/><path/></svg>`;
 
 function initIcons(root = document) {
   root.querySelectorAll("svg.ico[data-icon]").forEach((svg) => setIcon(svg, svg.dataset.icon, false));
@@ -133,8 +136,8 @@ function initIcons(root = document) {
 function applyLocale() {
   document.documentElement.lang = currentLocaleInfo().lang;
   const titles = {
-    "uz-Cyrl": "Somsa | Иссиқ сомса", uz: "Somsa | Issiq somsa",
-    ru: "Somsa | Горячая самса", en: "Somsa | Hot somsa", zh: "Somsa | 热萨木萨",
+    "uz-Cyrl": "Ur Somsa | Тандирдан янги", uz: "Ur Somsa | Tandirdan yangi",
+    ru: "Ur Somsa | Свежая самса", en: "Ur Somsa | Fresh from the tandoor", zh: "Ur Somsa | 坦都尔新鲜出炉",
   };
   document.title = titles[currentLocale] || titles.uz;
   document.querySelectorAll("[data-i18n]").forEach((element) => {
@@ -151,17 +154,23 @@ function applyLocale() {
   });
   applyProfileChoiceCopy();
   const localeInfo = currentLocaleInfo();
-  document.querySelector("#language-code").textContent = localeInfo.code;
-  document.querySelector("#language-name").textContent = localeInfo.name;
+  $("#language-code").textContent = localeInfo.code;
+  $("#language-name").textContent = localeInfo.name;
   languageMenu.querySelectorAll("[data-locale]").forEach((button) => {
     const selected = button.dataset.locale === currentLocale;
     button.setAttribute("aria-checked", String(selected));
     button.classList.toggle("selected", selected);
   });
-  const activeCategory = document.querySelector(".category.active")?.dataset.category || "all";
-  renderProducts(activeCategory);
+  const category = $(".category.active")?.dataset.category || "all";
+  renderProducts();
+  applyCategory(category);
   renderCart();
-  applyColorScheme();
+  $("#submit-label").textContent = form.payment_method.value === "click"
+    ? t("clickSubmit")
+    : form.payment_method.value === "telegram" ? t("telegramPayment") : t("placeOrder");
+  if (lastOrderResult && !$("#view-done").hidden) showDone(lastOrderResult);
+  applyTheme();
+  requestAnimationFrame(moveThumb);
 }
 
 function setLanguageMenu(open) {
@@ -192,12 +201,15 @@ document.addEventListener("keydown", (event) => {
 themeToggle.addEventListener("click", () => {
   const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   try { localStorage.setItem("somsa-theme", nextTheme); } catch { /* storage may be unavailable */ }
-  applyColorScheme();
+  applyTheme();
 });
 
+const iconSvg = (name) => `<svg class="ico" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true"><path/><path/></svg>`;
+
+/* ---------- Cart state ---------- */
 function loadCart() {
   try {
-    const saved = JSON.parse(localStorage.getItem("somsa-cart") || "{}");
+    const saved = JSON.parse(localStorage.getItem("ur-somsa-cart") || "{}");
     return Object.fromEntries(Object.entries(saved).filter(([, quantity]) => Number.isInteger(quantity) && quantity > 0 && quantity <= 20));
   } catch {
     return {};
@@ -205,7 +217,7 @@ function loadCart() {
 }
 
 function saveCart() {
-  try { localStorage.setItem("somsa-cart", JSON.stringify(cart)); } catch { /* storage may be unavailable */ }
+  try { localStorage.setItem("ur-somsa-cart", JSON.stringify(cart)); } catch { /* storage may be unavailable */ }
 }
 
 async function loadProductCatalog() {
@@ -258,15 +270,6 @@ function saveCustomerProfile() {
   try { localStorage.setItem(customerStorageKey, JSON.stringify(profile)); } catch { /* storage may be unavailable */ }
 }
 
-function applyCustomerProfile(profile) {
-  if (!profile || typeof profile.name !== "string" || typeof profile.phone !== "string") return;
-  document.querySelector("#customer-name").value = profile.name;
-  document.querySelector("#customer-phone").value = profile.phone;
-  savedProfileSummary.textContent = `${t("yourName")}: ${profile.name} · ${t("yourPhone")}: ${profile.phone}`;
-  profileChoice.hidden = false;
-  setProfileFieldsVisible(false);
-}
-
 function setProfileFieldsVisible(visible) {
   profileFields.hidden = !visible;
   profileFields.querySelectorAll('input[name="name"], input[name="phone"]').forEach((field) => {
@@ -274,98 +277,20 @@ function setProfileFieldsVisible(visible) {
   });
 }
 
+function applyCustomerProfile(profile) {
+  if (!profile || typeof profile.name !== "string" || typeof profile.phone !== "string") return;
+  $("#customer-name").value = profile.name;
+  $("#customer-phone").value = profile.phone;
+  savedProfileSummary.textContent = `${t("yourName")}: ${profile.name} · ${t("yourPhone")}: ${profile.phone}`;
+  profileChoice.hidden = false;
+  setProfileFieldsVisible(false);
+}
+
 restoreCustomerProfile();
-form.addEventListener("input", saveCustomerProfile);
-profileChoice.addEventListener("change", (event) => {
-  const input = event.target;
-  if (input.name !== "profile_choice") return;
-  setProfileFieldsVisible(input.value === "custom");
-  profileChoice.querySelectorAll(".fulfillment-option").forEach((label) => {
-    label.classList.toggle("selected", label.contains(input) && input.checked);
-  });
-});
 
-function totalCount() {
-  return Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
-}
-
-function totalPrice() {
-  return PRODUCTS.reduce((sum, product) => sum + product.price * (cart[product.id] || 0), 0);
-}
-
-function renderProducts(category = document.querySelector(".category.active")?.dataset.category || "all") {
-  grid.innerHTML = PRODUCTS.map((product, index) => `
-    <article class="product-card" data-category="${escapeHtml(product.category)}" style="animation-delay:${index * 45}ms">
-      <div class="product-photo"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(productText(product, "name"))}" loading="lazy" decoding="async"><span class="product-category">${escapeHtml(productText(product, "label"))}</span></div>
-      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${escapeHtml(productText(product, "name"))}</h3><span class="product-price">${money(product.price)}</span></div>
-      <p class="product-description">${escapeHtml(productText(product, "description"))}</p>
-      <button class="product-action" type="button" data-add="${escapeHtml(product.id)}" aria-pressed="false">${iconSvg("plus")}<span class="action-label"></span></button></div>
-    </article>`).join("");
-  initIcons(grid);
-  PRODUCTS.forEach((product) => renderControl(product.id, false));
-
-  let visible = 0;
-  grid.querySelectorAll(".product-card").forEach((card) => {
-    const show = category === "all" || card.dataset.category === category;
-    if (show && card.hidden) {
-      card.hidden = false;
-      card.classList.remove("entering");
-      void card.offsetWidth;
-      card.classList.add("entering");
-    } else if (!show) {
-      card.hidden = true;
-    }
-    if (show) visible += 1;
-  });
-  document.querySelector(".menu-count").textContent = t("drinksCount", { count: visible });
-}
-
-function renderCart() {
-  const count = totalCount();
-  cartBar.hidden = count === 0 || !overlay.hidden;
-  document.querySelector("#cart-count").textContent = count;
-  document.querySelector("#cart-total").textContent = money(totalPrice());
-  document.querySelector("#checkout-total").textContent = money(totalPrice());
-  document.querySelector("#submit-total").textContent = money(totalPrice());
-  renderSheetLines();
-}
-
-function renderSheetLines() {
-  const box = document.querySelector("#checkout-items");
-  const ids = PRODUCTS.filter((product) => cart[product.id]).map((product) => product.id);
-  box.querySelectorAll("[data-line]").forEach((line) => {
-    if (!ids.includes(line.dataset.line)) line.remove();
-  });
-  ids.forEach((id) => {
-    const product = PRODUCTS.find((item) => item.id === id);
-    let line = box.querySelector(`[data-line="${id}"]`);
-    if (!line) {
-      line = document.createElement("div");
-      line.className = "checkout-line";
-      line.dataset.line = id;
-      line.innerHTML = `<div class="line-name"><span class="line-product-name"></span><small>${money(product.price)}</small></div>
-        <div class="stepper"><button type="button" data-dec="${id}" aria-label="${t("decrease")}">${iconSvg("minus")}</button><output></output><button type="button" data-inc="${id}" aria-label="${t("increase")}">${iconSvg("plus")}</button></div>
-        <strong class="line-total"></strong>`;
-      box.appendChild(line);
-      initIcons(line);
-    }
-    line.querySelector(".line-product-name").textContent = productText(product, "name");
-    line.querySelector("[data-dec]").setAttribute("aria-label", t("decrease"));
-    line.querySelector("[data-inc]").setAttribute("aria-label", t("increase"));
-    line.querySelector("output").textContent = cart[id];
-    line.querySelector(".line-total").textContent = money(product.price * cart[id]);
-  });
-}
-
-function renderControl(id, animate = true) {
-  const button = grid.querySelector(`[data-add="${id}"]`);
-  if (!button) return;
-  const quantity = cart[id] || 0;
-  button.classList.toggle("in-cart", quantity > 0);
-  button.setAttribute("aria-pressed", String(quantity > 0));
-  button.querySelector(".action-label").textContent = quantity ? t("inCart", { count: quantity }) : t("addToCart");
-  setIcon(button.querySelector("svg.ico"), quantity ? "check" : "plus", animate);
-}
+const totalCount = () => Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
+const totalPrice = () => PRODUCTS.reduce((sum, product) => sum + product.price * (cart[product.id] || 0), 0);
+const haptic = (kind = "light") => tg?.HapticFeedback?.impactOccurred?.(kind);
 
 function setQuantity(id, quantity) {
   const next = Math.max(0, Math.min(20, quantity));
@@ -374,17 +299,84 @@ function setQuantity(id, quantity) {
   saveCart();
   renderControl(id);
   renderCart();
-  telegramWebApp?.HapticFeedback?.impactOccurred?.("light");
+  haptic();
 }
 
-function showToast(message) {
-  const toast = document.querySelector("#toast");
-  toast.textContent = message;
-  toast.classList.add("visible");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2400);
+/* ---------- Products (rendered ONCE; the cart only patches small bits of DOM) ---------- */
+function renderProducts() {
+  grid.innerHTML = PRODUCTS.map((product, index) => `
+    <article class="product-card" data-product="${escapeHtml(product.id)}" data-category="${escapeHtml(product.category)}" style="animation-delay:${index * 45}ms">
+      <div class="product-photo"><img src="${escapeHtml(product.image)}" alt="${escapeHtml(productText(product, "name"))}" loading="lazy" decoding="async" onerror="this.hidden=true"><span class="product-category">${escapeHtml(productText(product, "label"))}</span></div>
+      <div class="product-info"><div class="product-title-row"><h3 class="product-title">${escapeHtml(productText(product, "name"))}</h3><span class="product-price">${money(product.price)}</span></div>
+      <p class="product-description">${escapeHtml(productText(product, "description"))}</p>
+      <div class="qty glass" data-qty-for="${product.id}">
+        <button class="qty-step" type="button" data-dec="${product.id}" aria-label="${t("decrease")}">${iconSvg("minus")}</button>
+        <button class="qty-main" type="button" data-add="${product.id}">${iconSvg("plus")}<span class="qty-label"></span></button>
+        <button class="qty-step" type="button" data-inc="${product.id}" aria-label="${t("increase")}">${iconSvg("plus")}</button>
+      </div></div>
+    </article>`).join("");
+  initIcons(grid);
+  PRODUCTS.forEach((product) => renderControl(product.id, false));
 }
 
+function renderControl(id, animate = true) {
+  const control = $(`[data-qty-for="${id}"]`);
+  if (!control) return;
+  const quantity = cart[id] || 0;
+  control.classList.toggle("in-cart", quantity > 0);
+  $(".qty-label", control).textContent = quantity ? t("inCart", { count: quantity }) : t("addToCart");
+  $(`[data-dec="${id}"]`, control).setAttribute("aria-label", `${productText(PRODUCTS.find((product) => product.id === id), "name")}: ${t("decrease")}`);
+  $(`[data-inc="${id}"]`, control).setAttribute("aria-label", `${productText(PRODUCTS.find((product) => product.id === id), "name")}: ${t("increase")}`);
+  setIcon($(".qty-main svg", control), quantity ? "check" : "plus", animate);
+  // steppers are only focusable while visible
+  control.querySelectorAll(".qty-step").forEach((button) => { button.tabIndex = quantity ? 0 : -1; });
+}
+
+function renderCart() {
+  const count = totalCount();
+  const countEl = $("#cart-count");
+  const changed = countEl.textContent !== String(count);
+  cartBar.hidden = count === 0 || !overlay.hidden;
+  countEl.textContent = count;
+  if (changed) { countEl.classList.remove("bump"); void countEl.offsetWidth; countEl.classList.add("bump"); }
+  const total = money(totalPrice());
+  $("#cart-total").textContent = total;
+  $("#checkout-total").textContent = total;
+  $("#submit-total").textContent = total;
+  renderSheetLines();
+}
+
+function renderSheetLines() {
+  const box = $("#checkout-items");
+  const ids = PRODUCTS.filter((product) => cart[product.id]).map((product) => product.id);
+  box.querySelectorAll("[data-line]").forEach((line) => { if (!ids.includes(line.dataset.line) && !line.classList.contains("removing")) removeLine(line); });
+  ids.forEach((id) => {
+    const product = PRODUCTS.find((item) => item.id === id);
+    let line = $(`[data-line="${id}"]`, box);
+    if (!line) {
+      line = document.createElement("div");
+      line.className = "checkout-line";
+      line.dataset.line = id;
+      line.innerHTML = `<div class="line-name"><span class="line-product-name"></span><small>${money(product.price)}</small></div>
+        <div class="stepper glass"><button type="button" data-dec="${id}" aria-label="Kamaytirish">${iconSvg("minus")}</button><output></output><button type="button" data-inc="${id}" aria-label="Ko‘paytirish">${iconSvg("plus")}</button></div>
+        <strong class="line-total"></strong>`;
+      box.appendChild(line);
+      initIcons(line);
+    }
+    $(".line-product-name", line).textContent = productText(product, "name");
+    $("[data-dec]", line).setAttribute("aria-label", t("decrease"));
+    $("[data-inc]", line).setAttribute("aria-label", t("increase"));
+    $("output", line).textContent = cart[id];
+    $(".line-total", line).textContent = money(product.price * cart[id]);
+  });
+}
+
+function removeLine(line) {
+  line.classList.add("removing");
+  setTimeout(() => line.remove(), reduceMotion ? 0 : 220);
+}
+
+/* one delegated handler for every +/- button, on cards and in the sheet */
 document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-add],[data-inc],[data-dec]");
   if (!button) return;
@@ -394,90 +386,121 @@ document.addEventListener("click", (event) => {
   if (inc) setQuantity(inc, (cart[inc] || 0) + 1);
   if (dec) {
     setQuantity(dec, (cart[dec] || 0) - 1);
-    if (!totalCount() && !overlay.hidden) closeCheckout();
+    if (!totalCount() && !overlay.hidden) closeSheet();
   }
 });
 
-document.querySelector(".categories").addEventListener("click", (event) => {
+/* light follows the finger on glass buttons */
+document.addEventListener("pointerdown", (event) => {
+  const el = event.target.closest(".glass-btn");
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  el.style.setProperty("--px", `${event.clientX - rect.left}px`);
+  el.style.setProperty("--py", `${event.clientY - rect.top}px`);
+}, { passive: true });
+
+/* ---------- Category tabs with sliding glass thumb ---------- */
+const tabs = $("#categories");
+const thumb = $("#category-thumb");
+
+function moveThumb() {
+  const active = $(".category.active", tabs);
+  thumb.style.width = `${active.offsetWidth}px`;
+  thumb.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
+function applyCategory(category) {
+  let visible = 0;
+  grid.querySelectorAll(".product-card").forEach((card) => {
+    const show = category === "all" || card.dataset.category === category;
+    if (show && card.hidden) { card.hidden = false; card.classList.remove("entering"); void card.offsetWidth; card.classList.add("entering"); }
+    if (!show) card.hidden = true;
+    if (show) visible += 1;
+  });
+  $("#menu-count").textContent = t("samsaCount", { count: visible });
+}
+
+tabs.addEventListener("click", (event) => {
   const button = event.target.closest("[data-category]");
   if (!button) return;
-  document.querySelectorAll(".category").forEach((item) => item.classList.toggle("active", item === button));
-  renderProducts(button.dataset.category);
-  telegramWebApp?.HapticFeedback?.impactOccurred?.("light");
+  tabs.querySelectorAll(".category").forEach((item) => item.classList.toggle("active", item === button));
+  moveThumb();
+  applyCategory(button.dataset.category);
+  haptic("light");
 });
+window.addEventListener("resize", moveThumb);
 
-function openCheckout() {
+/* ---------- Toast ---------- */
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2600);
+}
+
+/* ---------- Sheet (open/close never touches page scroll) ---------- */
+function openSheet() {
   if (!totalCount()) return;
-  clearTimeout(closeTimer);
+  showView("checkout");
+  renderCart();
   overlay.classList.remove("closing");
   overlay.hidden = false;
-  renderCart();
-  document.body.style.overflow = "hidden";
-  telegramWebApp?.HapticFeedback?.impactOccurred?.("light");
+  cartBar.hidden = true;
+  sheet.scrollTop = 0;
+  haptic();
 }
 
-function closeCheckout() {
-  if (overlay.hidden || overlay.classList.contains("closing")) return;
+function closeSheet() {
+  if (overlay.hidden) return;
   overlay.classList.add("closing");
-  closeTimer = setTimeout(() => {
-    overlay.hidden = true;
-    overlay.classList.remove("closing");
-    document.body.style.overflow = "";
-    renderCart();
-  }, reduceMotion ? 0 : 180);
+  setTimeout(() => { overlay.hidden = true; overlay.classList.remove("closing"); renderCart(); }, reduceMotion ? 0 : 180);
 }
 
-cartBar.addEventListener("click", openCheckout);
-document.querySelector("#close-checkout").addEventListener("click", closeCheckout);
-overlay.addEventListener("click", (event) => { if (event.target === overlay) closeCheckout(); });
+function showView(name) {
+  $("#view-checkout").hidden = name !== "checkout";
+  $("#view-done").hidden = name !== "done";
+}
 
-document.querySelectorAll('input[name="fulfillment"]').forEach((input) => {
-  input.addEventListener("change", () => {
-    const delivery = input.value === "delivery" && input.checked;
-    document.querySelector("#address-wrap").hidden = !delivery;
-    document.querySelector("#customer-address").required = delivery;
-    document.querySelector("#house-number").required = delivery;
-    document.querySelectorAll(".fulfillment-option").forEach((label) => label.classList.toggle("selected", label.contains(input) && input.checked));
-  });
+cartBar.addEventListener("click", openSheet);
+$("#close-checkout").addEventListener("click", closeSheet);
+$("#done-close").addEventListener("click", closeSheet);
+overlay.addEventListener("click", (event) => { if (event.target === overlay) closeSheet(); });
+
+/* ---------- Choice cards (fulfilment + payment) ---------- */
+form.addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.type !== "radio") return;
+  form.querySelectorAll(`input[name="${input.name}"]`).forEach((radio) => radio.closest(".choice").classList.toggle("selected", radio.checked));
+  if (input.name === "fulfillment") {
+    const delivery = input.value === "delivery";
+    $("#address-wrap").hidden = !delivery;
+    $("#customer-address").required = delivery;
+    $("#house-number").required = delivery;
+  }
+  if (input.name === "payment_method") {
+    $("#submit-label").textContent = input.value === "click" ? t("clickSubmit") : input.value === "telegram" ? t("telegramSubmit") : t("placeOrder");
+  }
+  haptic("light");
 });
 
 const initialDelivery = form.fulfillment.value === "delivery";
-document.querySelector("#address-wrap").hidden = !initialDelivery;
-document.querySelector("#customer-address").required = initialDelivery;
-document.querySelector("#house-number").required = initialDelivery;
+$("#address-wrap").hidden = !initialDelivery;
+$("#customer-address").required = initialDelivery;
+$("#house-number").required = initialDelivery;
 
-function validateCheckout() {
-  const name = document.querySelector("#customer-name");
-  const phone = document.querySelector("#customer-phone");
-  const address = document.querySelector("#customer-address");
-  const houseNumber = document.querySelector("#house-number");
-  name.setCustomValidity(name.value.trim() ? "" : t("noName"));
-  phone.setCustomValidity(!phone.value.trim() ? t("noName") : /^[+0-9()\- ]{9,20}$/.test(phone.value.trim()) ? "" : t("badPhone"));
-  if (address.required) address.setCustomValidity(address.value.trim() ? "" : t("noName"));
-  if (houseNumber.required) houseNumber.setCustomValidity(houseNumber.value.trim() ? "" : t("houseNumberRequired"));
-  const valid = form.reportValidity();
-  name.setCustomValidity("");
-  phone.setCustomValidity("");
-  address.setCustomValidity("");
-  houseNumber.setCustomValidity("");
-  return valid;
-}
-
-document.querySelector("#request-location").addEventListener("click", () => {
-  const status = document.querySelector("#location-status");
-  const mapLink = document.querySelector("#location-map");
-  document.querySelector("#location-lat").value = "";
-  document.querySelector("#location-lng").value = "";
+$("#request-location").addEventListener("click", () => {
+  const status = $("#location-status");
+  const mapLink = $("#location-map");
+  $("#location-lat").value = "";
+  $("#location-lng").value = "";
   mapLink.hidden = true;
-  if (!navigator.geolocation) {
-    status.textContent = t("locationUnsupported");
-    return;
-  }
+  if (!navigator.geolocation) { status.textContent = t("locationUnsupported"); return; }
   status.textContent = t("locationFinding");
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
-      document.querySelector("#location-lat").value = String(coords.latitude);
-      document.querySelector("#location-lng").value = String(coords.longitude);
+      $("#location-lat").value = String(coords.latitude);
+      $("#location-lng").value = String(coords.longitude);
       mapLink.href = `https://www.google.com/maps/search/?api=1&query=${coords.latitude},${coords.longitude}`;
       mapLink.hidden = false;
       status.textContent = t("locationSaved");
@@ -487,26 +510,59 @@ document.querySelector("#request-location").addEventListener("click", () => {
   );
 });
 
-async function loadPaymentConfig() {
+form.addEventListener("input", (event) => {
+  event.target.classList.remove("invalid");
+  saveCustomerProfile();
+});
+profileChoice.addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.name !== "profile_choice") return;
+  setProfileFieldsVisible(input.value === "custom");
+  profileChoice.querySelectorAll(".choice").forEach((label) => {
+    label.classList.toggle("selected", label.contains(input) && input.checked);
+  });
+});
+
+async function loadConfig() {
+  let profile = null;
   try {
     const response = await fetch("/api/config", {
       cache: "no-store",
-      headers: telegramWebApp?.initData ? { "X-Telegram-Init-Data": telegramWebApp.initData } : {},
+      headers: tg?.initData ? { "X-Telegram-Init-Data": tg.initData } : {},
     });
     const config = await response.json();
-    const enabled = response.ok && Boolean(config.telegram_payment_enabled);
-    telegramPaymentChoice.hidden = !enabled;
-    telegramPaymentChoice.classList.toggle("unavailable", !enabled);
-    telegramPaymentChoice.querySelector("input").disabled = !enabled;
-    applyCustomerProfile(config.profile);
-  } catch {
-    telegramPaymentChoice.hidden = true;
-  }
+    clickEnabled = Boolean(config.click_enabled);
+    telegramPaymentEnabled = Boolean(config.telegram_payment_enabled);
+    profile = config.profile;
+  } catch { clickEnabled = false; }
+  applyCustomerProfile(profile);
+  const choice = $("#click-choice");
+  choice.classList.toggle("unavailable", !clickEnabled);
+  $("input", choice).disabled = !clickEnabled;
+  if (!clickEnabled) $("#click-hint").textContent = t("comingSoon");
+  const telegramChoice = $("#telegram-choice");
+  telegramChoice.hidden = !telegramPaymentEnabled;
+  $("input", telegramChoice).disabled = !telegramPaymentEnabled;
 }
 
+function validate() {
+  let first = null;
+  form.querySelectorAll("input[required]:not([type=radio]), textarea[required]").forEach((field) => {
+    const bad = !field.value.trim() || (field.type === "tel" && !/^[+0-9()\- ]{9,20}$/.test(field.value.trim()));
+    field.classList.toggle("invalid", bad);
+    if (bad && !first) first = field;
+  });
+  if (first) {
+    first.focus({ preventScroll: false });
+    showToast(first.type === "tel" ? t("badPhone") : first.id === "house-number" ? t("houseNumberRequired") : t("noName"));
+  }
+  return !first;
+}
+
+/* ---------- Submit ---------- */
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!validateCheckout() || !totalCount()) return;
+  if (!totalCount() || !validate()) return;
   const data = new FormData(form);
   const streetAddress = data.get("address").trim();
   const houseNumber = data.get("house_number").trim();
@@ -519,7 +575,7 @@ form.addEventListener("submit", async (event) => {
     items: PRODUCTS.filter((product) => cart[product.id]).map((product) => ({ id: product.id, quantity: cart[product.id] })),
     name: data.get("name").trim(),
     phone: data.get("phone").trim(),
-    use_saved_profile: !profileChoice.hidden && data.get("profile_choice") === "saved",
+    use_saved_profile: profileChoice.hidden || data.get("profile_choice") === "saved",
     fulfillment: data.get("fulfillment"),
     payment_method: data.get("payment_method"),
     address: data.get("fulfillment") === "delivery" ? streetAddress : "",
@@ -529,39 +585,23 @@ form.addEventListener("submit", async (event) => {
     note: data.get("note").trim(),
   };
   payload.idempotency_key = idempotencyKeyFor(payload);
-  const telegram = window.Telegram?.WebApp;
-  if (!telegram?.initData) {
-    showToast(t("telegramOnly"));
-    return;
-  }
   if (payload.fulfillment === "delivery" && (payload.lat === null || payload.lng === null)) {
     showToast(t("locationRequired"));
     return;
   }
-  if (new Blob([JSON.stringify(payload)]).size > 4000) {
-    showToast(t("orderTooLarge"));
-    return;
-  }
-  const submit = form.querySelector(".submit-order");
+  if (!tg?.initData) { showToast(t("telegramOnly")); return; }
+  const submit = $(".submit-order", form);
   submit.disabled = true;
-  submit.querySelector("span").textContent = t("sending");
-
+  $("#submit-label").textContent = t("sending");
   try {
     const response = await fetch("/api/orders", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Telegram-Init-Data": telegram.initData,
-      },
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tg.initData },
       body: JSON.stringify(payload),
     });
-    const result = await response.json();
-
-    if (!response.ok || !result.ok) {
-      throw new Error(result.error || t("sendFailed"));
-    }
-
-    Object.keys(cart).forEach((id) => delete cart[id]);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) throw new Error(result.error || t("sendFailed"));
+    Object.keys(cart).forEach((id) => { delete cart[id]; renderControl(id); });
     checkoutIdempotencyKey = null;
     checkoutFingerprint = "";
     try {
@@ -569,51 +609,73 @@ form.addEventListener("submit", async (event) => {
       sessionStorage.removeItem("somsa-checkout-fingerprint");
     } catch { /* storage may be unavailable */ }
     saveCart();
-    PRODUCTS.forEach((product) => renderControl(product.id));
+    showDone(result);
     renderCart();
-    closeCheckout();
-    telegram.HapticFeedback?.notificationOccurred("success");
-    const paymentMessage = result.payment?.method === "telegram"
-      ? (result.payment.invoice_sent ? t("invoiceSent") : t("invoiceMissing"))
-      : "";
-    telegram.showAlert?.(
-      t("orderNumber", { id: result.order_id, total: money(result.total) }) + paymentMessage,
-      () => telegram.close?.(),
-    );
-    if (!telegram.showAlert) {
-      showToast(t("orderNumber", { id: result.order_id, total: money(result.total) }) + paymentMessage);
-      telegram.close?.();
-    }
+    tg.HapticFeedback?.notificationOccurred?.("success");
   } catch (error) {
-    telegram.HapticFeedback?.notificationOccurred("error");
-    showToast(error.message || t("submitFailed"));
+    tg.HapticFeedback?.notificationOccurred?.("error");
+    showToast(error.message || t("sendFailed"));
   } finally {
     submit.disabled = false;
-    submit.querySelector("span").textContent = t("placeOrder");
+    $("#submit-label").textContent = form.payment_method.value === "click" ? t("clickSubmit") : form.payment_method.value === "telegram" ? t("telegramSubmit") : t("placeOrder");
   }
 });
 
-const systemColorScheme = window.matchMedia("(prefers-color-scheme: dark)");
-
-function applyColorScheme() {
-  let savedTheme = "";
-  try { savedTheme = localStorage.getItem("somsa-theme") || ""; } catch { /* storage may be unavailable */ }
-  const scheme = savedTheme || telegramWebApp?.colorScheme || (systemColorScheme.matches ? "dark" : "light");
-  document.documentElement.dataset.theme = scheme;
-  const background = scheme === "dark" ? "#191c19" : "#f6f3eb";
-  themeToggle.setAttribute("aria-pressed", String(scheme === "dark"));
-  themeToggle.setAttribute("aria-label", t(scheme === "dark" ? "switchToLight" : "switchToDark"));
-  document.querySelector('meta[name="theme-color"]').content = background;
-  try {
-    telegramWebApp?.setHeaderColor?.(background);
-    telegramWebApp?.setBackgroundColor?.(background);
-    telegramWebApp?.setBottomBarColor?.(background);
-  } catch { /* older Telegram clients */ }
+function showDone(result) {
+  lastOrderResult = result;
+  const click = result.payment?.method === "click";
+  const telegramPayment = result.payment?.method === "telegram";
+  $("#done-title").textContent = click ? t("clickTitle") : t("orderAccepted");
+  $("#done-text").textContent = click
+    ? t("clickStart", { id: result.order_id })
+    : telegramPayment
+      ? `${t("acceptedNumber", { id: result.order_id, total: money(result.total) })} ${t(result.payment.invoice_sent ? "telegramInvoiceSent" : "telegramInvoiceMissing")}`
+      : t("acceptedNumber", { id: result.order_id, total: money(result.total) });
+  const card = $("#pay-card");
+  card.hidden = !click;
+  if (click) {
+    $("#pay-number").textContent = result.payment.number;
+    $("#pay-holder").textContent = result.payment.holder || "";
+    $("#pay-holder").hidden = !result.payment.holder;
+    $("#pay-amount").textContent = money(result.total);
+    $("#pay-ref").textContent = `#${result.order_id}`;
+  }
+  const badge = $("#view-done svg.ico");
+  setIcon(badge, "plus", false);
+  showView("done");
+  sheet.scrollTop = 0;
+  requestAnimationFrame(() => setIcon(badge, "check"));
 }
 
+$("#pay-number").addEventListener("click", async () => {
+  const number = $("#pay-number").textContent.replace(/\s/g, "");
+  try { await navigator.clipboard.writeText(number); showToast(t("cardCopied")); }
+  catch { showToast(t("copyCardManual")); }
+});
+
+/* ---------- Telegram theme: follow day / night mode live ---------- */
+const systemScheme = window.matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme() {
+  let savedTheme = "";
+  try { savedTheme = localStorage.getItem("somsa-theme") || ""; } catch { /* storage may be unavailable */ }
+  const scheme = savedTheme || tg?.colorScheme || (systemScheme.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = scheme;
+  const bg = scheme === "dark" ? "#161a17" : "#f6f3eb";
+  themeToggle.setAttribute("aria-pressed", String(scheme === "dark"));
+  themeToggle.setAttribute("aria-label", t(scheme === "dark" ? "switchToLight" : "switchToDark"));
+  $('meta[name="theme-color"]').content = bg;
+  try { tg?.setHeaderColor?.(bg); tg?.setBackgroundColor?.(bg); tg?.setBottomBarColor?.(bg); } catch { /* older clients */ }
+}
+
+initIcons($("#close-checkout"));
+applyLocale();
+tg?.onEvent?.("themeChanged", applyTheme);
+systemScheme.addEventListener?.("change", applyTheme);
+tg?.ready();
+tg?.expand();
+try { tg?.disableVerticalSwipes?.(); } catch { /* Bot API < 7.7 */ }
+
+requestAnimationFrame(() => document.fonts?.ready?.then(moveThumb));
 loadProductCatalog().finally(applyLocale);
-telegramWebApp?.onEvent?.("themeChanged", applyColorScheme);
-systemColorScheme.addEventListener?.("change", applyColorScheme);
-telegramWebApp?.ready();
-telegramWebApp?.expand();
-loadPaymentConfig();
+loadConfig();

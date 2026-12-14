@@ -7,7 +7,7 @@ from bot.order_store import format_order
 from bot.order_actions import admin_order_keyboard
 from bot.orders import Order
 
-logger = logging.getLogger("coffee_bot.notifications")
+logger = logging.getLogger("ur_somsa_bot.notifications")
 
 
 def parse_admin_chat_ids(admin_chat_ids: str) -> list[int]:
@@ -27,7 +27,9 @@ def parse_admin_chat_ids(admin_chat_ids: str) -> list[int]:
 
 
 def _order_keyboard(order_id: str, order: Order) -> InlineKeyboardMarkup:
-    keyboard = admin_order_keyboard(order_id)
+    keyboard = admin_order_keyboard(
+        order_id, click_payment=order.payment_method == "click"
+    )
     rows = [list(row) for row in keyboard.inline_keyboard]
     if order.fulfillment == "delivery" and order.lat is not None and order.lng is not None:
         rows.append([InlineKeyboardButton(

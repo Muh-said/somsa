@@ -2,25 +2,26 @@
 <html lang="uz">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+    <meta name="format-detection" content="telephone=no">
     <meta name="theme-color" content="#f6f3eb">
-    <title>Somsa | Issiq somsa</title>
+    <title>Ur Somsa | Tandirdan yangi</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/styles.css?v=somsa-ui-1">
+    <link rel="stylesheet" href="/assets/styles.css?v=ur-somsa-ui-6">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/assets/locales.js?v=somsa-ui-1"></script>
-    <script src="/assets/app.js?v=somsa-ui-1" defer></script>
+    <script src="/assets/locales.js?v=ur-somsa-ui-6"></script>
+    <script src="/assets/app.js?v=ur-somsa-ui-6" defer></script>
   </head>
   <body>
     <main class="page-shell">
       <header class="topbar">
-        <a class="brand" href="#top" aria-label="Somsa bosh sahifa" data-i18n-aria="brandHome">
+        <a class="brand" href="#top" aria-label="Ur Somsa bosh sahifa" data-i18n-aria="brandHome">
           <span class="brand-mark" aria-hidden="true"><span></span></span>
-          <span class="brand-name">somsa<span>.</span></span>
+          <span class="brand-name">ur <span>somsa</span></span>
         </a>
-        <div class="location"><span class="location-dot"></span><span data-i18n="city">Toshkent</span><span class="location-divider">/</span><span data-i18n="deliveryTime">15–25 daq</span></div>
+        <div class="location glass"><span class="location-dot"></span><span data-i18n="city">Toshkent</span><span class="location-divider">/</span><span data-i18n="deliveryTime">15–25 daq</span></div>
         <div class="topbar-tools">
           <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Tungi rejimni yoqish" aria-pressed="false" data-i18n-aria="toggleTheme">
             <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
@@ -45,32 +46,33 @@
 
       <section class="hero" id="top" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow" data-i18n="heroEyebrow">TANDIRDAN ENDI UZILGAN</p>
-          <h1 id="hero-title" data-i18n-html="heroTitle">Kuningizga<br><em>issiq somsa.</em></h1>
-          <p class="hero-note" data-i18n="heroNote">Sevimli somsangizni tanlang. Qolganini biz tayyorlaymiz.</p>
-          <a class="hero-link" href="#menu"><span data-i18n="menuLink">Menyuni ko‘rish</span> <span aria-hidden="true">↓</span></a>
+          <p class="eyebrow" data-i18n="heroEyebrow">UR SOMSA · HAR KUNI YANGI</p>
+          <h1 id="hero-title" data-i18n-html="heroTitle">Issiq somsa,<br><em>ko‘ngilga yaqin.</em></h1>
+          <p class="hero-note" data-i18n="heroNote">Yangi pishgan somsani tanlang. Dasturxoningizga issiqligida yetkazamiz.</p>
+          <a class="hero-link glass-btn" href="#menu"><span data-i18n="menuLink">Menyuni ko‘rish</span> <span aria-hidden="true">↓</span></a>
         </div>
-        <div class="hero-image" role="img" aria-label="Tandirdan yangi uzilgan issiq somsa" data-i18n-aria="heroImage">
-          <span class="hero-stamp" data-i18n-html="heroStamp">YANGI<br>TANDIR</span>
-          <span class="hero-image-caption" data-i18n="heroCaption">Har somsada mehr bor.</span>
+        <div class="hero-image" role="img" aria-label="Yangi pishgan somsa dasturxonda" data-i18n-aria="heroImage">
+          <span class="hero-stamp" data-i18n-html="heroStamp">ISSIQ<br>YANGI</span>
+          <span class="hero-image-caption" data-i18n="heroCaption">Har luqmada mehr bor.</span>
         </div>
-        <span class="hero-index" aria-hidden="true">01 — 06</span>
       </section>
 
       <section class="menu-section" id="menu" aria-labelledby="menu-title">
         <div class="section-heading">
           <div><p class="eyebrow" data-i18n="menuEyebrow">BIZNING TANLOV</p><h2 id="menu-title" data-i18n="menuTitle">Bugungi menyu</h2></div>
-          <span class="menu-count" data-i18n-count="drinks">6 ta somsa</span>
+          <span class="menu-count" id="menu-count" data-i18n-count="samsa">6 ta somsa</span>
         </div>
-        <nav class="categories" aria-label="Somsa turi" data-i18n-aria="categoryLabel">
+        <nav class="categories glass" id="categories" aria-label="Somsa turi" data-i18n-aria="categoryLabel">
+          <span class="category-thumb" id="category-thumb" aria-hidden="true"></span>
           <button class="category active" type="button" data-category="all" data-i18n="all">Barchasi</button>
-          <button class="category" type="button" data-category="meat" data-i18n="catMeat">Go‘shtli</button>
-          <button class="category" type="button" data-category="veg" data-i18n="catVeg">Sabzavotli</button>
+          <button class="category" type="button" data-category="meat" data-i18n="meat">Go'shtli</button>
+          <button class="category" type="button" data-category="chicken" data-i18n="chicken">Tovuqli</button>
+          <button class="category" type="button" data-category="vegetarian" data-i18n="vegetarian">Sabzavotli</button>
         </nav>
-        <div class="product-grid" id="product-grid" aria-live="polite"></div>
+        <div class="product-grid" id="product-grid"></div>
       </section>
 
-      <footer class="footer"><span>somsa.</span><span data-i18n="footer">Yaxshi somsa. Yaxshi kun.</span></footer>
+      <footer class="footer"><span>ur somsa</span><span data-i18n="footer">Tandir ta’mi. Har kuni.</span></footer>
     </main>
 
     <button class="cart-bar" id="cart-bar" type="button" aria-label="Savatni ochish" data-i18n-aria="openCart" hidden>
@@ -80,36 +82,55 @@
     </button>
 
     <div class="overlay" id="overlay" hidden>
-      <section class="checkout-sheet" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+      <section class="checkout-sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
         <div class="sheet-grip" aria-hidden="true"></div>
-        <header class="sheet-header"><div><p class="eyebrow" data-i18n="almostReady">DEYARLI TAYYOR</p><h2 id="checkout-title" data-i18n="yourOrder">Buyurtmangiz</h2></div><button class="close-button" id="close-checkout" type="button" aria-label="Yopish" data-i18n-aria="close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
-        <div class="checkout-items" id="checkout-items"></div>
-        <div class="checkout-total"><span data-i18n="total">Jami</span><strong id="checkout-total">0 so‘m</strong></div>
-        <form id="checkout-form">
-          <div class="customer-fields" id="customer-fields">
-            <label class="field-label" for="customer-name" data-i18n="yourName">Ismingiz</label>
-            <input id="customer-name" name="name" autocomplete="name" maxlength="80" placeholder="Ismingizni kiriting" data-i18n-placeholder="namePlaceholder" required>
-            <label class="field-label" for="customer-phone" data-i18n="yourPhone">Telefon raqamingiz</label>
-            <input id="customer-phone" name="phone" type="tel" autocomplete="tel" maxlength="20" placeholder="+998 90 123 45 67" required>
+
+        <div id="view-checkout">
+          <header class="sheet-header"><div><p class="eyebrow" data-i18n="almostReady">DEYARLI TAYYOR</p><h2 id="checkout-title" data-i18n="yourOrder">Buyurtmangiz</h2></div><button class="close-button glass-btn" id="close-checkout" type="button" aria-label="Yopish" data-i18n-aria="close"><svg class="ico" data-icon="x" viewBox="0 0 24 24"><path/><path/></svg></button></header>
+          <div class="checkout-items" id="checkout-items"></div>
+          <div class="checkout-total"><span data-i18n="total">Jami</span><strong id="checkout-total">0 so‘m</strong></div>
+          <form id="checkout-form" novalidate>
+            <div class="customer-fields" id="customer-fields">
+              <label class="field-label" for="customer-name" data-i18n="yourName">Ismingiz</label>
+              <input id="customer-name" name="name" autocomplete="name" maxlength="80" placeholder="Ismingizni kiriting" data-i18n-placeholder="namePlaceholder" required>
+              <label class="field-label" for="customer-phone" data-i18n="yourPhone">Telefon raqamingiz</label>
+              <input id="customer-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="+998 90 123 45 67" required>
+            </div>
+            <fieldset class="choice-field" id="profile-choice" hidden><legend class="field-label" data-profile-text="question">Botdagi ma’lumotlardan foydalanilsinmi?</legend><div class="choice-options">
+              <label class="choice selected"><input type="radio" name="profile_choice" value="saved" checked><span class="choice-title" data-profile-text="yes">Ha, botdagi ma’lumotlar</span></label>
+              <label class="choice"><input type="radio" name="profile_choice" value="custom"><span class="choice-title" data-profile-text="custom">Boshqa ism yoki telefon</span></label>
+            </div><p class="form-hint profile-summary" id="saved-profile-summary"></p></fieldset>
+            <fieldset class="choice-field"><legend class="field-label" data-i18n="fulfillment">Buyurtmani olish</legend><div class="choice-options">
+              <label class="choice selected"><input type="radio" name="fulfillment" value="pickup" checked><span class="choice-title" data-i18n="pickup">O‘zim olib ketaman</span></label>
+              <label class="choice"><input type="radio" name="fulfillment" value="delivery"><span class="choice-title" data-i18n="delivery">Yetkazib berish</span></label>
+            </div></fieldset>
+            <div id="address-wrap" hidden><label class="field-label" for="customer-address" data-i18n="deliveryAddress">Yetkazib berish manzili</label><button class="location-button" id="request-location" type="button" data-i18n="locate">📍 Joylashuvni aniqlash</button><p class="form-hint" id="location-status" aria-live="polite" data-i18n="sendLocation">Buyurtma yetkazish nuqtasini yuboring.</p><a class="location-map" id="location-map" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openLocation" hidden></a><input id="location-lat" name="lat" type="hidden"><input id="location-lng" name="lng" type="hidden"><label class="field-label" for="customer-address" data-i18n="streetAddress">Ko‘cha, mahalla va mo‘ljal</label><textarea id="customer-address" name="address" rows="2" maxlength="215" placeholder="Ko‘cha, mahalla va mo‘ljal" data-i18n-placeholder="addressPlaceholder" required></textarea><label class="field-label" for="house-number" data-i18n="houseNumber">Uy/xonadon raqami</label><input id="house-number" name="house_number" type="text" autocomplete="address-line2" maxlength="30" placeholder="17/7" data-i18n-placeholder="houseNumberPlaceholder" required></div>
+            <fieldset class="choice-field"><legend class="field-label" data-i18n="paymentMethod">To‘lov usuli</legend><div class="choice-options">
+              <label class="choice selected"><input type="radio" name="payment_method" value="on_receipt" checked><span class="choice-title" data-i18n="payOnReceipt">Qabul qilganda</span><small data-i18n="cashOrTerminal">Naqd yoki terminal</small></label>
+              <label class="choice" id="click-choice"><input type="radio" name="payment_method" value="click"><span class="choice-title">Click</span><small id="click-hint" data-i18n="cardTransfer">Kartaga o‘tkazma</small></label>
+              <label class="choice unavailable" id="telegram-choice" hidden><input type="radio" name="payment_method" value="telegram" disabled><span class="choice-title" data-i18n="telegramPayment">Telegram to‘lovi</span><small data-i18n="viaProvider">Provider orqali</small></label>
+            </div></fieldset>
+            <label class="field-label" for="order-note"><span data-i18n="note">Izoh</span> <span class="optional" data-i18n="optional">ixtiyoriy</span></label>
+            <textarea id="order-note" name="note" rows="2" maxlength="300" placeholder="Masalan: shakarsiz bo‘lsin" data-i18n-placeholder="notePlaceholder"></textarea>
+            <button class="submit-order" type="submit"><span id="submit-label" data-i18n="placeOrder">Buyurtma berish</span><span id="submit-total">0 so‘m</span></button>
+            <p class="form-hint" data-i18n="telegramHint">Buyurtma Telegram orqali yuboriladi.</p>
+          </form>
+        </div>
+
+        <div id="view-done" hidden>
+          <div class="done-badge" aria-hidden="true"><svg class="ico" data-icon="check" viewBox="0 0 24 24"><path/><path/></svg></div>
+          <h2 class="done-title" id="done-title" data-i18n="orderAccepted">Buyurtma qabul qilindi!</h2>
+          <p class="done-text" id="done-text"></p>
+          <div class="pay-card" id="pay-card" hidden>
+            <p class="pay-label" data-i18n="clickCard">Click kartasi</p>
+            <button class="pay-number glass-btn" id="pay-number" type="button" aria-label="Karta raqamini nusxalash" data-i18n-aria="copyCard"></button>
+            <p class="pay-holder" id="pay-holder"></p>
+            <div class="pay-row"><span data-i18n="paymentAmount">To‘lov summasi</span><strong id="pay-amount"></strong></div>
+            <div class="pay-row"><span data-i18n="paymentReference">Izohga yozing</span><strong id="pay-ref"></strong></div>
+            <p class="pay-steps" data-i18n="clickInstructions">Click ilovasida kartaga o‘tkazing. To‘lov tushgach admin tasdiqlaydi va sizga bot orqali xabar keladi.</p>
           </div>
-          <fieldset class="fulfillment-field" id="profile-choice" hidden><legend class="field-label" data-profile-text="question">Botdagi ma’lumotlardan foydalanilsinmi?</legend><div class="fulfillment-options">
-            <label class="fulfillment-option selected"><input type="radio" name="profile_choice" value="saved" checked><span data-profile-text="yes">Ha, botdagi ma’lumotlar</span></label>
-            <label class="fulfillment-option"><input type="radio" name="profile_choice" value="custom"><span data-profile-text="custom">Boshqa ism yoki telefon</span></label>
-          </div><p class="form-hint profile-summary" id="saved-profile-summary"></p></fieldset>
-          <fieldset class="fulfillment-field"><legend class="field-label" data-i18n="fulfillment">Buyurtmani olish</legend><div class="fulfillment-options">
-            <label class="fulfillment-option selected"><input type="radio" name="fulfillment" value="pickup" checked><span data-i18n="pickup">O‘zim olib ketaman</span></label>
-            <label class="fulfillment-option"><input type="radio" name="fulfillment" value="delivery"><span data-i18n="delivery">Yetkazib berish</span></label>
-          </div></fieldset>
-          <fieldset class="payment-field"><legend class="field-label" data-i18n="paymentMethod">To‘lov usuli</legend><div class="payment-options">
-            <label class="payment-option selected"><input type="radio" name="payment_method" value="on_receipt" checked><span data-i18n="payOnReceipt">Qabul qilganda</span><small data-i18n="cashOrTerminal">Naqd yoki terminal</small></label>
-            <label class="payment-option unavailable" id="telegram-choice" aria-disabled="true"><input type="radio" name="payment_method" value="telegram" disabled><span data-i18n="telegramPayment">Telegram to‘lovi</span><small data-i18n="viaProvider">Provider orqali</small></label>
-          </div></fieldset>
-          <div id="address-wrap" hidden><label class="field-label" for="customer-address" data-i18n="deliveryAddress">Yetkazib berish manzili</label><button class="location-button" id="request-location" type="button" data-i18n="locate">📍 Joylashuvni aniqlash</button><p class="form-hint" id="location-status" aria-live="polite" data-i18n="sendLocation">Buyurtma yetkazish nuqtasini yuboring.</p><a class="location-map" id="location-map" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openLocation" hidden></a><input id="location-lat" name="lat" type="hidden"><input id="location-lng" name="lng" type="hidden"><label class="field-label" for="customer-address" data-i18n="streetAddress">Ko‘cha, mahalla va mo‘ljal</label><textarea id="customer-address" name="address" rows="2" maxlength="215" placeholder="Ko‘cha, mahalla va mo‘ljal" data-i18n-placeholder="addressPlaceholder" required></textarea><label class="field-label" for="house-number" data-i18n="houseNumber">Uy/xonadon raqami</label><input id="house-number" name="house_number" type="text" autocomplete="address-line2" maxlength="30" placeholder="17/7" data-i18n-placeholder="houseNumberPlaceholder" required></div>
-          <label class="field-label" for="order-note"><span data-i18n="note">Izoh</span> <span class="optional" data-i18n="optional">ixtiyoriy</span></label>
-          <textarea id="order-note" name="note" rows="2" maxlength="300" placeholder="Masalan: shakarsiz bo‘lsin" data-i18n-placeholder="notePlaceholder"></textarea>
-          <button class="submit-order" type="submit"><span data-i18n="placeOrder">Buyurtma berish</span><span id="submit-total">0 so‘m</span></button>
-          <p class="form-hint" id="form-hint" data-i18n="telegramHint">Buyurtma Telegram orqali yuboriladi.</p>
-        </form>
+          <button class="submit-order" id="done-close" type="button"><span data-i18n="done">Tayyor</span></button>
+        </div>
       </section>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
